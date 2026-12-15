@@ -275,13 +275,29 @@ def _render_snapshot(info: dict, *, verbose: bool) -> None:
 def _cmd_run(args: argparse.Namespace) -> int:
     # 从 REMAINDER 里切出目标与命令:以 "--" 为界
     raw = list(args.args)
-    if "--" in raw:
-        dash = raw.index("--")
-        targets = raw[:dash]
-        command_parts = raw[dash + 1 :]
-    else:
-        targets = raw
-        command_parts = []
+    quiet = bool(getattr(args, "quiet", False))
+    # 容错:选项可能被写在目标位置(如 bzt run 主机 -q -- 命令),
+    # 这些不是主机名,从目标里剔除并按选项处理
+    needs_value = {"-j", "--jobs", "--timeout", "--backend"}
+    option_tokens = {"-q", "--quiet"} | needs_value
+    targets: list[str] = []
+    dash = -1
+    i = 0
+    while i < len(raw):
+        tok = raw[i]
+        if tok == "--":
+            dash = i
+            break
+        if tok in option_tokens:
+            if tok in ("-q", "--quiet"):
+                quiet = True
+            i += 2 if tok in needs_value else 1
+            continue
+        targets.append(tok)
+        i += 1
+    if dash < 0:
+        _die("请用 -- 后接要执行的命令,如: bzt 192.168.81.42 -- uptime")
+    command_parts = raw[dash + 1 :]
     if not command_parts:
         _die("请用 -- 后接要执行的命令,如: bzt 192.168.81.42 -- uptime")
     command = " ".join(command_parts)
@@ -302,7 +318,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         max_workers=args.jobs,
         backend=args.backend,
     )
-    return _print_report(report, show_output=not args.quiet, json_output=args.json)
+    return _print_report(report, show_output=not quiet, json_output=args.json)
 
 
 def _cmd_script(args: argparse.Namespace) -> int:
