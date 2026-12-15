@@ -399,46 +399,964 @@ PAGE = """<!doctype html>
 </head>
 <body>
 <header>
-  <h1>八阵图</h1>
-  <span class="sub">集群实时监控</span>
+  <h1 data-i18n="title">八阵图 · 实时监控</h1>
+  <span class="sub" data-i18n="subtitle">集群实时监控</span>
   <span class="spacer"></span>
-  <span class="pill" id="conn">连接中…</span>
+  <select id="lang-select" title="Language" style="font-size:12px;padding:3px 6px"></select>
+  <span class="pill" id="conn" data-i18n="connConnecting">连接中…</span>
   <span class="pill" id="clock"></span>
 </header>
 <main>
-  <h2>集群总量 <span class="dim" id="totals-time" style="font-weight:400"></span></h2>
-  <div class="totals" id="totals"><span class="dim">采集中…</span></div>
+  <h2><span data-i18n="totals">集群总量</span> <span class="dim" id="totals-time" style="font-weight:400"></span></h2>
+  <div class="totals" id="totals"><span class="dim" data-i18n="collecting">采集中…</span></div>
 
-  <h2>实时总览 <span class="dim" id="summary" style="font-weight:400"></span>
+  <h2><span data-i18n="live">实时总览</span> <span class="dim" id="summary" style="font-weight:400"></span>
     <label class="dim" style="font-weight:400;font-size:13px;margin-left:12px">
-      <input type="checkbox" id="chk-offline"> 显示离线节点
+      <input type="checkbox" id="chk-offline"> <span data-i18n="showOffline">显示离线节点</span>
     </label>
   </h2>
-  <div class="grid" id="grid"><span class="dim">加载中…</span></div>
+  <div class="grid" id="grid"><span class="dim" data-i18n="loading">加载中…</span></div>
 
   <details>
-    <summary>主机清单 / 阵 / 资源采集 / 命令分发</summary>
-    <h2>主机清单</h2>
-    <div id="hosts-table"><span class="dim">加载中…</span></div>
-    <h2>阵</h2>
-    <div id="formations"><span class="dim">加载中…</span></div>
-    <h2>资源详情(完整快照)</h2>
+    <summary data-i18n="details">主机清单 / 阵 / 资源采集 / 命令分发</summary>
+    <h2 data-i18n="hosts">主机清单</h2>
+    <div id="hosts-table"><span class="dim" data-i18n="loading">加载中…</span></div>
+    <h2 data-i18n="formations">阵</h2>
+    <div id="formations"><span class="dim" data-i18n="loading">加载中…</span></div>
+    <h2 data-i18n="snapshot">资源详情(完整快照)</h2>
     <div class="row">
-      <label>目标 <select id="snap-target"></select></label>
-      <button id="btn-snap">采集快照</button>
+      <label><span data-i18n="target">目标</span> <select id="snap-target"></select></label>
+      <button id="btn-snap" data-i18n="collectSnap">采集快照</button>
     </div>
-    <div id="snap-out"><span class="dim">选择目标后点“采集快照”</span></div>
-    <h2>命令分发</h2>
+    <div id="snap-out"><span class="dim" data-i18n="snapHint">选择目标后点“采集快照”</span></div>
+    <h2 data-i18n="dispatch">命令分发</h2>
     <div class="row">
-      <label>目标 <select id="run-target"></select></label>
-      <input type="text" id="run-cmd" placeholder="要执行的命令,如 uptime" size="40">
-      <button id="btn-run">执行</button>
+      <label><span data-i18n="target">目标</span> <select id="run-target"></select></label>
+      <input type="text" id="run-cmd" data-i18n="cmdPlaceholder" data-i18n-attr="placeholder" placeholder="要执行的命令,如 uptime" size="40">
+      <button id="btn-run" data-i18n="run">执行</button>
     </div>
     <div id="run-out"></div>
   </details>
 </main>
 
 <script>
+// ---------- i18n:多语言支持(中/英/日/法/俄/德/西/葡/意/韩) ----------
+// 翻译表:每种语言一个对象,键名一致;缺失键回退到英文
+const I18N = {
+  zh: {
+    title: "八阵图 · 实时监控",
+    subtitle: "集群实时监控",
+    connConnecting: "连接中…",
+    connLive: "实时刷新中",
+    connOff: "连接断开",
+    totals: "集群总量",
+    totalsTime: "基于 {n} 台在线主机,随实时刷新更新",
+    live: "实时总览",
+    showOffline: "显示离线节点",
+    loading: "加载中…",
+    collecting: "采集中…",
+    noOnline: "当前没有在线节点(勾选“显示离线节点”可查看离线主机)",
+    hosts: "主机清单",
+    formations: "阵",
+    snapshot: "资源详情(完整快照)",
+    dispatch: "命令分发",
+    details: "主机清单 / 阵 / 资源采集 / 命令分发",
+    target: "目标",
+    allHosts: "all（所有已配置主机）",
+    collectSnap: "采集快照",
+    snapHint: "选择目标后点“采集快照”",
+    cmdPlaceholder: "要执行的命令,如 uptime",
+    run: "执行",
+    name: "名字",
+    address: "地址",
+    user: "用户",
+    port: "端口",
+    tags: "标签",
+    formationName: "阵名",
+    members: "成员",
+    desc: "说明",
+    noHosts: "暂无已配置主机",
+    noFormations: "暂无阵",
+    snapRunning: "采集进行中…",
+    unreachable: "不可达",
+    connectedButFail: "已连接但采集失败",
+    hostname: "主机名",
+    os: "系统",
+    loadAvg: "负载",
+    memory: "内存",
+    disk: "磁盘",
+    unknown: "未知",
+    none: "无",
+    enterCommand: "请输入命令",
+    running: "执行中…",
+    command: "命令",
+    initFail: "初始化失败",
+    fetchFail: "拉取失败",
+    onlineNodes: "在线节点",
+    units: "台",
+    totalCores: "总 CPU 核心",
+    cores: "核",
+    memUsed: "内存",
+    storage: "存储",
+    gbUsed: "GB 已用",
+    clusterLoad: "集群负载比例",
+    loadPerCore: "负载/核数均值",
+    gpu: "显卡",
+    gpuDriver: "块(其中 {n} 块有驱动详情)",
+    gpuLspci: "块(仅 lspci 计数)",
+    gpuMemUsed: "显存已用/总量",
+    gpuAvgUtil: "GPU 平均利用率",
+    gpuDriverCards: "有驱动数据的卡",
+    hiddenOffline: "(已隐藏 {n} 台离线)",
+    refreshEvery: "每 {n} 秒刷新",
+    offlinePrefix: "离线:",
+    cannotConnect: "无法连接",
+    load1m: "负载(1 分钟)",
+    load5m: "5 分钟",
+    load15m: "15 分钟",
+    coresUnit: "核",
+    diskRoot: "磁盘(根分区)",
+    gpuUtil1: "GPU 利用率",
+    gpuUtilN: "GPU{i} 利用率",
+    gpuMem: "显存",
+    gpuHint: "显卡 {n} 块(无驱动详情)",
+    network: "网络",
+    cumulative: "累计",
+    procs: "进程数",
+    collectTime: "采集耗时",
+    cpu: "CPU",
+    hostnameTitle: "主机名",
+    language: "语言",
+  },
+  en: {
+    title: "BaZhenTu · Live Monitor",
+    subtitle: "Cluster live monitoring",
+    connConnecting: "Connecting…",
+    connLive: "Live refresh",
+    connOff: "Connection lost",
+    totals: "Cluster totals",
+    totalsTime: "Based on {n} online hosts, updates live",
+    live: "Live overview",
+    showOffline: "Show offline nodes",
+    loading: "Loading…",
+    collecting: "Collecting…",
+    noOnline: "No online nodes (check \\\"Show offline nodes\\\" to view offline hosts)",
+    hosts: "Host list",
+    formations: "Formations",
+    snapshot: "Resource details (full snapshot)",
+    dispatch: "Command dispatch",
+    details: "Host list / Formations / Snapshots / Dispatch",
+    target: "Target",
+    allHosts: "all (all configured hosts)",
+    collectSnap: "Collect snapshot",
+    snapHint: "Pick a target then click \\"Collect snapshot\\"",
+    cmdPlaceholder: "Command to run, e.g. uptime",
+    run: "Run",
+    name: "Name",
+    address: "Address",
+    user: "User",
+    port: "Port",
+    tags: "Tags",
+    formationName: "Formation name",
+    members: "Members",
+    desc: "Description",
+    noHosts: "No configured hosts",
+    noFormations: "No formations",
+    snapRunning: "Collecting…",
+    unreachable: "Unreachable",
+    connectedButFail: "Connected but collection failed",
+    hostname: "Hostname",
+    os: "OS",
+    loadAvg: "Load",
+    memory: "Memory",
+    disk: "Disk",
+    unknown: "Unknown",
+    none: "None",
+    enterCommand: "Enter a command",
+    running: "Running…",
+    command: "Command",
+    initFail: "Init failed",
+    fetchFail: "Fetch failed",
+    onlineNodes: "Online nodes",
+    units: "hosts",
+    totalCores: "Total CPU cores",
+    cores: "cores",
+    memUsed: "Memory",
+    storage: "Storage",
+    gbUsed: "GB used",
+    clusterLoad: "Cluster load ratio",
+    loadPerCore: "load/cores mean",
+    gpu: "GPUs",
+    gpuDriver: "{n} cards (with driver details)",
+    gpuLspci: "cards (lspci count only)",
+    gpuMemUsed: "VRAM used/total",
+    gpuAvgUtil: "GPU average utilization",
+    gpuDriverCards: "cards with driver data",
+    hiddenOffline: "({n} offline hidden)",
+    refreshEvery: "refresh every {n}s",
+    offlinePrefix: "Offline:",
+    cannotConnect: "cannot connect",
+    load1m: "Load (1 min)",
+    load5m: "5 min",
+    load15m: "15 min",
+    coresUnit: "cores",
+    diskRoot: "Disk (root partition)",
+    gpuUtil1: "GPU utilization",
+    gpuUtilN: "GPU{i} utilization",
+    gpuMem: "VRAM",
+    gpuHint: "{n} GPU(s) (no driver details)",
+    network: "Network",
+    cumulative: "cumulative",
+    procs: "Processes",
+    collectTime: "collect time",
+    cpu: "CPU",
+    hostnameTitle: "Hostname",
+    language: "Language",
+  },
+  ja: {
+    title: "八阵図 · リアルタイム監視",
+    subtitle: "クラスタリアルタイム監視",
+    connConnecting: "接続中…",
+    connLive: "リアルタイム更新中",
+    connOff: "接続切断",
+    totals: "クラスタ合計",
+    totalsTime: "オンライン {n} ホスト基于、随時更新",
+    live: "リアルタイム概要",
+    showOffline: "オフラインノードを表示",
+    loading: "読み込み中…",
+    collecting: "収集中…",
+    noOnline: "オンラインノードがありません(「オフラインノードを表示」にチェックでオフラインホストも表示)",
+    hosts: "ホスト一覧",
+    formations: "陣",
+    snapshot: "リソース詳細(完全スナップショット)",
+    dispatch: "コマンド配信",
+    details: "ホスト一覧 / 陣 / スナップショット / コマンド配信",
+    target: "ターゲット",
+    allHosts: "all(設定済み全ホスト)",
+    collectSnap: "スナップショット収集",
+    snapHint: "ターゲットを選んで「スナップショット収集」をクリック",
+    cmdPlaceholder: "実行するコマンド(例: uptime)",
+    run: "実行",
+    name: "名前",
+    address: "アドレス",
+    user: "ユーザー",
+    port: "ポート",
+    tags: "タグ",
+    formationName: "陣名",
+    members: "メンバー",
+    desc: "説明",
+    noHosts: "設定済みホストなし",
+    noFormations: "陣なし",
+    snapRunning: "収集中…",
+    unreachable: "到達不可",
+    connectedButFail: "接続したが収集失敗",
+    hostname: "ホスト名",
+    os: "OS",
+    loadAvg: "負荷",
+    memory: "メモリ",
+    disk: "ディスク",
+    unknown: "不明",
+    none: "なし",
+    enterCommand: "コマンドを入力してください",
+    running: "実行中…",
+    command: "コマンド",
+    initFail: "初期化失敗",
+    fetchFail: "取得失敗",
+    onlineNodes: "オンラインノード",
+    units: "台",
+    totalCores: "総 CPU コア",
+    cores: "コア",
+    memUsed: "メモリ",
+    storage: "ストレージ",
+    gbUsed: "GB 使用中",
+    clusterLoad: "クラスタ負荷比率",
+    loadPerCore: "負荷/コア平均",
+    gpu: "GPU",
+    gpuDriver: "{n} 枚(ドライバー詳細あり)",
+    gpuLspci: "枚(lspci カウントのみ)",
+    gpuMemUsed: "VRAM 使用/合計",
+    gpuAvgUtil: "GPU 平均使用率",
+    gpuDriverCards: "ドラリバーデータのあるカード",
+    hiddenOffline: "(オフライン {n} 台を隠す)",
+    refreshEvery: "{n} 秒ごとに更新",
+    offlinePrefix: "オフライン:",
+    cannotConnect: "接続できません",
+    load1m: "負荷(1 分)",
+    load5m: "5 分",
+    load15m: "15 分",
+    coresUnit: "コア",
+    diskRoot: "ディスク(ルートパーティション)",
+    gpuUtil1: "GPU 使用率",
+    gpuUtilN: "GPU{i} 使用率",
+    gpuMem: "VRAM",
+    gpuHint: "GPU {n} 枚(ドラリバー詳細なし)",
+    network: "ネットワーク",
+    cumulative: "累計",
+    procs: "プロセス数",
+    collectTime: "収集所要時間",
+    cpu: "CPU",
+    hostnameTitle: "ホスト名",
+    language: "言語",
+  },
+  fr: {
+    title: "BaZhenTu · Surveillance en direct",
+    subtitle: "Surveillance du cluster en direct",
+    connConnecting: "Connexion…",
+    connLive: "Actualisation en direct",
+    connOff: "Connexion perdue",
+    totals: "Totaux du cluster",
+    totalsTime: "Basé sur {n} hôtes en ligne, mis à jour en direct",
+    live: "Aperçu en direct",
+    showOffline: "Afficher les nœuds hors ligne",
+    loading: "Chargement…",
+    collecting: "Collecte…",
+    noOnline: "Aucun nœud en ligne (cochez « Afficher les nœuds hors ligne » pour voir les hôtes hors ligne)",
+    hosts: "Liste des hôtes",
+    formations: "Formations",
+    snapshot: "Détails des ressources (instantané complet)",
+    dispatch: "Diffusion de commandes",
+    details: "Liste des hôtes / Formations / Instantanés / Diffusion",
+    target: "Cible",
+    allHosts: "all (tous les hôtes configurés)",
+    collectSnap: "Collecter l'instantané",
+    snapHint: "Choisissez une cible puis cliquez « Collecter l'instantané »",
+    cmdPlaceholder: "Commande à exécuter, ex. uptime",
+    run: "Exécuter",
+    name: "Nom",
+    address: "Adresse",
+    user: "Utilisateur",
+    port: "Port",
+    tags: "Étiquettes",
+    formationName: "Nom de la formation",
+    members: "Membres",
+    desc: "Description",
+    noHosts: "Aucun hôte configuré",
+    noFormations: "Aucune formation",
+    snapRunning: "Collecte en cours…",
+    unreachable: "Inaccessible",
+    connectedButFail: "Connecté mais collecte échouée",
+    hostname: "Nom d'hôte",
+    os: "OS",
+    loadAvg: "Charge",
+    memory: "Mémoire",
+    disk: "Disque",
+    unknown: "Inconnu",
+    none: "Aucun",
+    enterCommand: "Saisissez une commande",
+    running: "Exécution…",
+    command: "Commande",
+    initFail: "Échec de l'init",
+    fetchFail: "Échec de la récupération",
+    onlineNodes: "Nœuds en ligne",
+    units: "hôtes",
+    totalCores: "Cœurs CPU au total",
+    cores: "cœurs",
+    memUsed: "Mémoire",
+    storage: "Stockage",
+    gbUsed: "Go utilisés",
+    clusterLoad: "Ratio de charge du cluster",
+    loadPerCore: "moyenne charge/cœur",
+    gpu: "GPU",
+    gpuDriver: "{n} cartes (avec détails du pilote)",
+    gpuLspci: "cartes (comptage lspci seul)",
+    gpuMemUsed: "VRAM utilisée/total",
+    gpuAvgUtil: "Utilisation moyenne du GPU",
+    gpuDriverCards: "cartes avec données du pilote",
+    hiddenOffline: "({n} hors ligne masqués)",
+    refreshEvery: "actualisation toutes les {n} s",
+    offlinePrefix: "Hors ligne :",
+    cannotConnect: "connexion impossible",
+    load1m: "Charge (1 min)",
+    load5m: "5 min",
+    load15m: "15 min",
+    coresUnit: "cœurs",
+    diskRoot: "Disque (partition racine)",
+    gpuUtil1: "Utilisation GPU",
+    gpuUtilN: "Utilisation GPU{i}",
+    gpuMem: "VRAM",
+    gpuHint: "{n} GPU (pas de détails du pilote)",
+    network: "Réseau",
+    cumulative: "cumul",
+    procs: "Processus",
+    collectTime: "durée de collecte",
+    cpu: "CPU",
+    hostnameTitle: "Nom d'hôte",
+    language: "Langue",
+  },
+  ru: {
+    title: "БаЧжэнЬу · Мониторинг в реальном времени",
+    subtitle: "Мониторинг кластера в реальном времени",
+    connConnecting: "Подключение…",
+    connLive: "Обновление в реальном времени",
+    connOff: "Соединение потеряно",
+    totals: "Итоги кластера",
+    totalsTime: "На основе {n} онлайн-хостов, обновляется в реальном времени",
+    live: "Обзор в реальном времени",
+    showOffline: "Показать офлайн-узлы",
+    loading: "Загрузка…",
+    collecting: "Сбор…",
+    noOnline: "Нет онлайн-узлов (отметьте «Показать офлайн-узлы», чтобы увидеть офлайн-хосты)",
+    hosts: "Список хостов",
+    formations: "Формации",
+    snapshot: "Детали ресурсов (полный снимок)",
+    dispatch: "Диспетч команд",
+    details: "Список хостов / Формации / Снимки / Диспетч",
+    target: "Цель",
+    allHosts: "all (все настроенные хосты)",
+    collectSnap: "Собрать снимок",
+    snapHint: "Выберите цель и нажмите «Собрать снимок»",
+    cmdPlaceholder: "Команда для выполнения, например uptime",
+    run: "Выполнить",
+    name: "Имя",
+    address: "Адрес",
+    user: "Пользователь",
+    port: "Порт",
+    tags: "Метки",
+    formationName: "Имя формации",
+    members: "Участники",
+    desc: "Описание",
+    noHosts: "Нет настроенных хостов",
+    noFormations: "Нет формаций",
+    snapRunning: "Идёт сбор…",
+    unreachable: "Недоступен",
+    connectedButFail: "Подключено, но сбор не удался",
+    hostname: "Имя хоста",
+    os: "ОС",
+    loadAvg: "Нагрузка",
+    memory: "Память",
+    disk: "Диск",
+    unknown: "Неизвестно",
+    none: "Нет",
+    enterCommand: "Введите команду",
+    running: "Выполняется…",
+    command: "Команда",
+    initFail: "Сбой инициализации",
+    fetchFail: "Сбой выборки",
+    onlineNodes: "Онлайн-узлы",
+    units: "хостов",
+    totalCores: "Всего ядер CPU",
+    cores: "ядер",
+    memUsed: "Память",
+    storage: "Хранилище",
+    gbUsed: "ГБ использовано",
+    clusterLoad: "Доля нагрузки кластера",
+    loadPerCore: "нагрузка/ядра в среднем",
+    gpu: "GPU",
+    gpuDriver: "{n} карт (с данными драйвера)",
+    gpuLspci: "карт (только счёт lspci)",
+    gpuMemUsed: "Видеопамять использовано/всего",
+    gpuAvgUtil: "Средняя загрузка GPU",
+    gpuDriverCards: "карты с данными драйвера",
+    hiddenOffline: "(скрыто {n} офлайн)",
+    refreshEvery: "обновление каждые {n} с",
+    offlinePrefix: "Офлайн:",
+    cannotConnect: "не подключиться",
+    load1m: "Нагрузка (1 мин)",
+    load5m: "5 мин",
+    load15m: "15 мин",
+    coresUnit: "ядер",
+    diskRoot: "Диск (корневой раздел)",
+    gpuUtil1: "Загрузка GPU",
+    gpuUtilN: "Загрузка GPU{i}",
+    gpuMem: "Видеопамять",
+    gpuHint: "GPU {n} шт (без данных драйвера)",
+    network: "Сеть",
+    cumulative: "накопительно",
+    procs: "Процессы",
+    collectTime: "время сбора",
+    cpu: "CPU",
+    hostnameTitle: "Имя хоста",
+    language: "Язык",
+  },
+  de: {
+    title: "BaZhenTu · Live-Überwachung",
+    subtitle: "Cluster Live-Überwachung",
+    connConnecting: "Verbindung wird hergestellt…",
+    connLive: "Live-Aktualisierung",
+    connOff: "Verbindung verloren",
+    totals: "Cluster-Gesamtsumme",
+    totalsTime: "Basierend auf {n} Online-Hosts, live aktualisiert",
+    live: "Live-Übersicht",
+    showOffline: "Offline-Knoten anzeigen",
+    loading: "Wird geladen…",
+    collecting: "Erfassung…",
+    noOnline: "Keine Online-Knoten (Aktivieren Sie «Offline-Knoten anzeigen», um Offline-Hosts zu sehen)",
+    hosts: "Hostliste",
+    formations: "Formationen",
+    snapshot: "Ressourgendetails (vollständiger Snapshot)",
+    dispatch: "Befehlsverteilung",
+    details: "Hostliste / Formationen / Snapshots / Befehlsverteilung",
+    target: "Ziel",
+    allHosts: "all (alle konfigurierten Hosts)",
+    collectSnap: "Snapshot erfassen",
+    snapHint: "Ziel wählen und auf «Snapshot erfassen» klicken",
+    cmdPlaceholder: "Auszuführender Befehl, z. B. uptime",
+    run: "Ausführen",
+    name: "Name",
+    address: "Adresse",
+    user: "Benutzer",
+    port: "Port",
+    tags: "Tags",
+    formationName: "Name der Formation",
+    members: "Mitglieder",
+    desc: "Beschreibung",
+    noHosts: "Keine konfigurierten Hosts",
+    noFormations: "Keine Formationen",
+    snapRunning: "Erfassung läuft…",
+    unreachable: "Nicht erreichbar",
+    connectedButFail: "Verbunden, aber Erfassung fehlgeschlagen",
+    hostname: "Hostname",
+    os: "BS",
+    loadAvg: "Last",
+    memory: "Speicher",
+    disk: "Festplatte",
+    unknown: "Unbekannt",
+    none: "Keine",
+    enterCommand: "Bitte Befehl eingeben",
+    running: "Wird ausgeführt…",
+    command: "Befehl",
+    initFail: "Initialisierung fehlgeschlagen",
+    fetchFail: "Abruf fehlgeschlagen",
+    onlineNodes: "Online-Knoten",
+    units: "Hosts",
+    totalCores: "CPU-Kerne gesamt",
+    cores: "Kerne",
+    memUsed: "Speicher",
+    storage: "Speicherplatz",
+    gbUsed: "GB belegt",
+    clusterLoad: "Cluster-Lastverhältnis",
+    loadPerCore: "Last/Kerne-Mittel",
+    gpu: "GPUs",
+    gpuDriver: "{n} Karten (mit Treiberdetails)",
+    gpuLspci: "Karten (nur lspci-Zählung)",
+    gpuMemUsed: "VRAM belegt/gesamt",
+    gpuAvgUtil: "Durchschnittliche GPU-Auslastung",
+    gpuDriverCards: "Karten mit Treiberdaten",
+    hiddenOffline: "({n} offline ausgeblendet)",
+    refreshEvery: "Aktualisierung alle {n} s",
+    offlinePrefix: "Offline:",
+    cannotConnect: "Verbindung nicht möglich",
+    load1m: "Last (1 Min)",
+    load5m: "5 Min",
+    load15m: "15 Min",
+    coresUnit: "Kerne",
+    diskRoot: "Festplatte (Wurzelportion)",
+    gpuUtil1: "GPU-Auslastung",
+    gpuUtilN: "GPU{i}-Auslastung",
+    gpuMem: "VRAM",
+    gpuHint: "{n} GPU(s) (keine Treiberdetails)",
+    network: "Netzwerk",
+    cumulative: "kumulativ",
+    procs: "Prozesse",
+    collectTime: "Erfassungsdauer",
+    cpu: "CPU",
+    hostnameTitle: "Hostname",
+    language: "Sprache",
+  },
+  es: {
+    title: "BaZhenTu · Monitor en vivo",
+    subtitle: "Monitoreo del clúster en vivo",
+    connConnecting: "Conectando…",
+    connLive: "Actualización en vivo",
+    connOff: "Conexión perdida",
+    totals: "Totales del clúster",
+    totalsTime: "Basado en {n} hosts en línea, se actualiza en vivo",
+    live: "Resumen en vivo",
+    showOffline: "Mostrar nodos sin conexión",
+    loading: "Cargando…",
+    collecting: "Recolectando…",
+    noOnline: "No hay nodos en línea (marque «Mostrar nodos sin conexión» para ver hosts fuera de línea)",
+    hosts: "Lista de hosts",
+    formations: "Formaciones",
+    snapshot: "Detalles de recursos (instantánea completa)",
+    dispatch: "Distribución de comandos",
+    details: "Lista de hosts / Formaciones / Instantáneas / Distribución",
+    target: "Destino",
+    allHosts: "all (todos los hosts configurados)",
+    collectSnap: "Recolectar instantánea",
+    snapHint: "Elija un destino y pulse «Recolectar instantánea»",
+    cmdPlaceholder: "Comando a ejecutar, p. ej. uptime",
+    run: "Ejecutar",
+    name: "Nombre",
+    address: "Dirección",
+    user: "Usuario",
+    port: "Puerto",
+    tags: "Etiquetas",
+    formationName: "Nombre de la formación",
+    members: "Miembros",
+    desc: "Descripción",
+    noHosts: "No hay hosts configurados",
+    noFormations: "No hay formaciones",
+    snapRunning: "Recolectando…",
+    unreachable: "Inalcanzable",
+    connectedButFail: "Conectado pero la recolección falló",
+    hostname: "Nombre de host",
+    os: "SO",
+    loadAvg: "Carga",
+    memory: "Memoria",
+    disk: "Disco",
+    unknown: "Desconocido",
+    none: "Ninguno",
+    enterCommand: "Introduzca un comando",
+    running: "Ejecutando…",
+    command: "Comando",
+    initFail: "Fallo de inicialización",
+    fetchFail: "Fallo de obtención",
+    onlineNodes: "Nodos en línea",
+    units: "hosts",
+    totalCores: "Núcleos CPU totales",
+    cores: "núcleos",
+    memUsed: "Memoria",
+    storage: "Almacenamiento",
+    gbUsed: "GB usados",
+    clusterLoad: "Proporción de carga del clúster",
+    loadPerCore: "media carga/núcleo",
+    gpu: "GPU",
+    gpuDriver: "{n} tarjetas (con detalles del controlador)",
+    gpuLspci: "tarjetas (solo conteo lspci)",
+    gpuMemUsed: "VRAM usada/total",
+    gpuAvgUtil: "Uso medio de GPU",
+    gpuDriverCards: "tarjetas con datos del controlador",
+    hiddenOffline: "({n} sin conexión ocultos)",
+    refreshEvery: "actualización cada {n} s",
+    offlinePrefix: "Sin conexión:",
+    cannotConnect: "no se puede conectar",
+    load1m: "Carga (1 min)",
+    load5m: "5 min",
+    load15m: "15 min",
+    coresUnit: "núcleos",
+    diskRoot: "Disco (partición raíz)",
+    gpuUtil1: "Uso de GPU",
+    gpuUtilN: "Uso de GPU{i}",
+    gpuMem: "VRAM",
+    gpuHint: "{n} GPU (sin detalles del controlador)",
+    network: "Red",
+    cumulative: "acumulado",
+    procs: "Procesos",
+    collectTime: "tiempo de recolección",
+    cpu: "CPU",
+    hostnameTitle: "Nombre de host",
+    language: "Idioma",
+  },
+  pt: {
+    title: "BaZhenTu · Monitoramento ao vivo",
+    subtitle: "Monitoramento do cluster ao vivo",
+    connConnecting: "Conectando…",
+    connLive: "Atualização ao vivo",
+    connOff: "Conexão perdida",
+    totals: "Totais do cluster",
+    totalsTime: "Baseado em {n} hosts online, atualizado ao vivo",
+    live: "Visão geral ao vivo",
+    showOffline: "Mostrar nós offline",
+    loading: "Carregando…",
+    collecting: "Coletando…",
+    noOnline: "Não há nós online (marque «Mostrar nós offline» para ver hosts offline)",
+    hosts: "Lista de hosts",
+    formations: "Formações",
+    snapshot: "Detalhes de recursos (instantâneo completo)",
+    dispatch: "Distribuição de comandos",
+    details: "Lista de hosts / Formações / Instantâneos / Distribuição",
+    target: "Destino",
+    allHosts: "all (todos os hosts configurados)",
+    collectSnap: "Coletar instantâneo",
+    snapHint: "Escolha um destino e clique «Coletar instantâneo»",
+    cmdPlaceholder: "Comando a executar, ex. uptime",
+    run: "Executar",
+    name: "Nome",
+    address: "Endereço",
+    user: "Usuário",
+    port: "Porta",
+    tags: "Etiquetas",
+    formationName: "Nome da formação",
+    members: "Membros",
+    desc: "Descrição",
+    noHosts: "Não há hosts configurados",
+    noFormations: "Não há formações",
+    snapRunning: "Coletando…",
+    unreachable: "Inalcançável",
+    connectedButFail: "Conectado mas a coleta falhou",
+    hostname: "Nome do host",
+    os: "SO",
+    loadAvg: "Carga",
+    memory: "Memória",
+    disk: "Disco",
+    unknown: "Desconhecido",
+    none: "Nenhum",
+    enterCommand: "Digite um comando",
+    running: "Executando…",
+    command: "Comando",
+    initFail: "Falha na inicialização",
+    fetchFail: "Falha na obtenção",
+    onlineNodes: "Nós online",
+    units: "hosts",
+    totalCores: "Núcleos CPU totais",
+    cores: "núcleos",
+    memUsed: "Memória",
+    storage: "Armazenamento",
+    gbUsed: "GB usados",
+    clusterLoad: "Proporção de carga do cluster",
+    loadPerCore: "média carga/núcleo",
+    gpu: "GPUs",
+    gpuDriver: "{n} placas (com detalhes do driver)",
+    gpuLspci: "placas (contagem lspci apenas)",
+    gpuMemUsed: "VRAM usada/total",
+    gpuAvgUtil: "Uso médio da GPU",
+    gpuDriverCards: "placas com dados do driver",
+    hiddenOffline: "({n} offline ocultos)",
+    refreshEvery: "atualização a cada {n} s",
+    offlinePrefix: "Offline:",
+    cannotConnect: "não é possível conectar",
+    load1m: "Carga (1 min)",
+    load5m: "5 min",
+    load15m: "15 min",
+    coresUnit: "núcleos",
+    diskRoot: "Disco (partição raiz)",
+    gpuUtil1: "Uso da GPU",
+    gpuUtilN: "Uso da GPU{i}",
+    gpuMem: "VRAM",
+    gpuHint: "{n} GPU(s) (sem detalhes do driver)",
+    network: "Rede",
+    cumulative: "acumulado",
+    procs: "Processos",
+    collectTime: "tempo de coleta",
+    cpu: "CPU",
+    hostnameTitle: "Nome do host",
+    language: "Idioma",
+  },
+  it: {
+    title: "BaZhenTu · Monitoraggio in tempo reale",
+    subtitle: "Monitoraggio del cluster in tempo reale",
+    connConnecting: "Connessione…",
+    connLive: "Aggiornamento in tempo reale",
+    connOff: "Connessione persa",
+    totals: "Totali del cluster",
+    totalsTime: "Basato su {n} host online, aggiornato in tempo reale",
+    live: "Panoramica in tempo reale",
+    showOffline: "Mostra nodi offline",
+    loading: "Caricamento…",
+    collecting: "Raccolta…",
+    noOnline: "Nessun nodo online (spunta «Mostra nodi offline» per vedere host offline)",
+    hosts: "Lista host",
+    formations: "Formazioni",
+    snapshot: "Dettagli risorse (snapshot completo)",
+    dispatch: "Distribuzione comandi",
+    details: "Lista host / Formazioni / Snapshot / Distribuzione",
+    target: "Destinazione",
+    allHosts: "all (tutti gli host configurati)",
+    collectSnap: "Raccogli snapshot",
+    snapHint: "Scegli una destinazione e clicca «Raccogli snapshot»",
+    cmdPlaceholder: "Comando da eseguire, es. uptime",
+    run: "Esegui",
+    name: "Nome",
+    address: "Indirizzo",
+    user: "Utente",
+    port: "Porta",
+    tags: "Etichette",
+    formationName: "Nome della formazione",
+    members: "Membri",
+    desc: "Descrizione",
+    noHosts: "Nessun host configurato",
+    noFormations: "Nessuna formazione",
+    snapRunning: "Raccolta in corso…",
+    unreachable: "Irraggiungibile",
+    connectedButFail: "Connesso ma raccolta fallita",
+    hostname: "Nome host",
+    os: "SO",
+    loadAvg: "Carico",
+    memory: "Memoria",
+    disk: "Disco",
+    unknown: "Sconosciuto",
+    none: "Nessuno",
+    enterCommand: "Inserisci un comando",
+    running: "In esecuzione…",
+    command: "Comando",
+    initFail: "Inizializzazione fallita",
+    fetchFail: "Recupero fallito",
+    onlineNodes: "Nodi online",
+    units: "host",
+    totalCores: "Core CPU totali",
+    cores: "core",
+    memUsed: "Memoria",
+    storage: "Archiviazione",
+    gbUsed: "GB usati",
+    clusterLoad: "Rapporto di carico del cluster",
+    loadPerCore: "media carico/core",
+    gpu: "GPU",
+    gpuDriver: "{n} schede (con dettagli driver)",
+    gpuLspci: "schede (conteggio lspci solo)",
+    gpuMemUsed: "VRAM usata/totale",
+    gpuAvgUtil: "Utilizzo medio GPU",
+    gpuDriverCards: "schede con dati driver",
+    hiddenOffline: "({n} offline nascosti)",
+    refreshEvery: "aggiornamento ogni {n} s",
+    offlinePrefix: "Offline:",
+    cannotConnect: "impossibile connettersi",
+    load1m: "Carico (1 min)",
+    load5m: "5 min",
+    load15m: "15 min",
+    coresUnit: "core",
+    diskRoot: "Disco (partizione radice)",
+    gpuUtil1: "Utilizzo GPU",
+    gpuUtilN: "Utilizzo GPU{i}",
+    gpuMem: "VRAM",
+    gpuHint: "{n} GPU (senza dettagli driver)",
+    network: "Rete",
+    cumulative: "cumulativo",
+    procs: "Processi",
+    collectTime: "tempo di raccolta",
+    cpu: "CPU",
+    hostnameTitle: "Nome host",
+    language: "Lingua",
+  },
+  ko: {
+    title: "팔진도 · 실시간 모니터링",
+    subtitle: "클러스터 실시간 모니터링",
+    connConnecting: "연결 중…",
+    connLive: "실시간 갱신 중",
+    connOff: "연결 끊김",
+    totals: "클러스터 합계",
+    totalsTime: "온라인 {n}대 호스트 기반, 실시간 갱신",
+    live: "실시간 개요",
+    showOffline: "오프라인 노드 표시",
+    loading: "로드 중…",
+    collecting: "수집 중…",
+    noOnline: "온라인 노드 없음(«오프라인 노드 표시»를 체크하면 오프라인 호스트도 표시)",
+    hosts: "호스트 목록",
+    formations: "진",
+    snapshot: "리소스 상세(전체 스냅샷)",
+    dispatch: "명령 배포",
+    details: "호스트 목록 / 진 / 스냅샷 / 명령 배포",
+    target: "대상",
+    allHosts: "all(설정된 모든 호스트)",
+    collectSnap: "스냅샷 수집",
+    snapHint: "대상을 선택하고 «스냅샷 수집» 클릭",
+    cmdPlaceholder: "실행할 명령, 예: uptime",
+    run: "실행",
+    name: "이름",
+    address: "주소",
+    user: "사용자",
+    port: "포트",
+    tags: "태그",
+    formationName: "진 이름",
+    members: "멤버",
+    desc: "설명",
+    noHosts: "설정된 호스트 없음",
+    noFormations: "진 없음",
+    snapRunning: "수집 중…",
+    unreachable: "도달 불가",
+    connectedButFail: "연결되었으나 수집 실패",
+    hostname: "호스트명",
+    os: "OS",
+    loadAvg: "부하",
+    memory: "메모리",
+    disk: "디스크",
+    unknown: "알 수 없음",
+    none: "없음",
+    enterCommand: "명령을 입력하세요",
+    running: "실행 중…",
+    command: "명령",
+    initFail: "초기화 실패",
+    fetchFail: "가져오기 실패",
+    onlineNodes: "온라인 노드",
+    units: "대",
+    totalCores: "총 CPU 코어",
+    cores: "코어",
+    memUsed: "메모리",
+    storage: "스토리지",
+    gbUsed: "GB 사용됨",
+    clusterLoad: "클러스터 부하 비율",
+    loadPerCore: "부하/코어 평균",
+    gpu: "GPU",
+    gpuDriver: "{n}장(드라이버 상세 있음)",
+    gpuLspci: "장(lspci 카운트만)",
+    gpuMemUsed: "VRAM 사용/전체",
+    gpuAvgUtil: "GPU 평균 사용률",
+    gpuDriverCards: "드라이버 데이터 있는 카드",
+    hiddenOffline: "(오프라인 {n}대 숨김)",
+    refreshEvery: "{n}초마다 갱신",
+    offlinePrefix: "오프라인:",
+    cannotConnect: "연결할 수 없음",
+    load1m: "부하(1분)",
+    load5m: "5분",
+    load15m: "15분",
+    coresUnit: "코어",
+    diskRoot: "디스크(루트 파티션)",
+    gpuUtil1: "GPU 사용률",
+    gpuUtilN: "GPU{i} 사용률",
+    gpuMem: "VRAM",
+    gpuHint: "GPU {n}장(드라이버 상세 없음)",
+    network: "네트워크",
+    cumulative: "누적",
+    procs: "프로세스",
+    collectTime: "수집 소요 시간",
+    cpu: "CPU",
+    hostnameTitle: "호스트명",
+    language: "언어",
+  },};
+
+// 当前语言:默认跟随浏览器,其次中文;用户选择存 localStorage
+const LANGS = ["zh", "en", "ja", "fr", "ru", "de", "es", "pt", "it", "ko"];
+const LANG_NAMES = {
+  zh: "中文", en: "English", ja: "日本語", fr: "Français", ru: "Русский",
+  de: "Deutsch", es: "Español", pt: "Português", it: "Italiano", ko: "한국어",
+};
+function detectLang() {
+  try {
+    const saved = localStorage.getItem("bzt-lang");
+    if (saved && LANGS.includes(saved)) return saved;
+  } catch (e) { /* localStorage 不可用 */ }
+  const nav = (navigator.language || "zh").slice(0, 2).toLowerCase();
+  return LANGS.includes(nav) ? nav : "zh";
+}
+let lang = detectLang();
+
+// 翻译查找:缺失键回退英文,再缺失回退键名本身;{n} 占位符用 args 替换
+function t(key, args) {
+  const dict = I18N[lang] || I18N.en;
+  let s = dict[key] ?? I18N.en[key] ?? key;
+  if (args) {
+    for (const [k, v] of Object.entries(args)) {
+      s = s.replaceAll("{" + k + "}", String(v));
+    }
+  }
+  return s;
+}
+
+// 应用语言到静态 HTML(data-i18n 标记的元素)与页面标题
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.title = t("title");
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const key = el.getAttribute("data-i18n");
+    const attr = el.getAttribute("data-i18n-attr"); // 如 placeholder
+    if (attr) el.setAttribute(attr, t(key));
+    else el.textContent = t(key);
+  });
+  // 动态区域(主机卡片/总量/清单等)由下次刷新重绘
+}
+
+// 语言切换器:填入选项并绑定事件
+function initLangSwitcher() {
+  const sel = $("lang-select");
+  for (const code of LANGS) {
+    const o = document.createElement("option");
+    o.value = code;
+    o.textContent = LANG_NAMES[code];
+    if (code === lang) o.selected = true;
+    sel.appendChild(o);
+  }
+  sel.onchange = () => {
+    lang = sel.value;
+    try { localStorage.setItem("bzt-lang", lang); } catch (e) { /* 忽略 */ }
+    applyLang();
+    refreshLive(); // 重绘动态区域
+    loadHosts();
+    loadFormations();
+    fillTargets($("snap-target"));
+    fillTargets($("run-target"));
+  };
+}
+
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 5000;
 let timer = null;
@@ -460,7 +1378,7 @@ function esc(s) {
 function setConn(state) {
   const el = $("conn");
   el.className = "pill " + (state === "on" ? "on" : state === "off" ? "off" : "");
-  el.textContent = state === "on" ? "实时刷新中" : state === "off" ? "连接断开" : "连接中…";
+  el.textContent = state === "on" ? t("connLive") : state === "off" ? t("connOff") : t("connConnecting");
 }
 
 function tickClock() {
@@ -502,7 +1420,7 @@ function netLabel(node) {
     return `↓${fmtRate(rx)} ↑${fmtRate(tx)}`;
   }
   if (node.net_rx_bytes != null) {
-    return `累计 ↓${fmtBytes(node.net_rx_bytes)} ↑${fmtBytes(node.net_tx_bytes)}`;
+    return `${t("cumulative")} ↓${fmtBytes(node.net_rx_bytes)} ↑${fmtBytes(node.net_tx_bytes)}`;
   }
   return "?";
 }
@@ -589,23 +1507,23 @@ function renderCard(node) {
 
   let body;
   if (!node.online) {
-    body = `<div class="errline">离线:${esc(node.error || "无法连接")}</div>`;
+    body = `<div class="errline">${esc(t("offlinePrefix"))}${esc(node.error || t("cannotConnect"))}</div>`;
   } else {
     body = `
       <div class="metric">
-        <div class="label"><span>负载(1 分钟)</span>
-          <span class="val">${node.load1 != null ? node.load1.toFixed(2) : "?"}${cores ? " / " + cores + " 核" : ""}</span></div>
+        <div class="label"><span>${esc(t("load1m"))}</span>
+          <span class="val">${node.load1 != null ? node.load1.toFixed(2) : "?"}${cores ? " / " + cores + " " + t("coresUnit") : ""}</span></div>
         ${bar(loadPct)}
-        <div class="loadline">5 分钟 ${node.load5 != null ? node.load5.toFixed(2) : "?"} · 15 分钟 ${node.load15 != null ? node.load15.toFixed(2) : "?"}</div>
+        <div class="loadline">${esc(t("load5m"))} ${node.load5 != null ? node.load5.toFixed(2) : "?"} · ${esc(t("load15m"))} ${node.load15 != null ? node.load15.toFixed(2) : "?"}</div>
         <canvas class="spark" id="spark-${esc(ip)}"></canvas>
       </div>
       <div class="metric">
-        <div class="label"><span>内存</span>
+        <div class="label"><span>${esc(t("memory"))}</span>
           <span class="val">${node.mem_percent != null ? node.mem_percent.toFixed(1) + "%" : "?"} / ${memGb} GB</span></div>
         ${bar(node.mem_percent)}
       </div>
       <div class="metric">
-        <div class="label"><span>磁盘(根分区)</span>
+        <div class="label"><span>${esc(t("diskRoot"))}</span>
           <span class="val">${node.disk_percent != null ? node.disk_percent.toFixed(0) + "%" : "?"} / ${diskGb} GB</span></div>
         ${bar(node.disk_percent)}
       </div>`;
@@ -616,39 +1534,40 @@ function renderCard(node) {
         const gMemPct = g.mem_total_mib ? (100 * (g.mem_used_mib || 0) / g.mem_total_mib) : null;
         const gMemGb = g.mem_total_mib ? (g.mem_total_mib / 1024).toFixed(1) : "?";
         const gUsedGb = g.mem_used_mib != null ? (g.mem_used_mib / 1024).toFixed(1) : "?";
+        const gpuLabel = gpus.length > 1 ? t("gpuUtilN", { i: gi + 1 }) : t("gpuUtil1");
         body += `
       <div class="metric">
-        <div class="label"><span>GPU${gpus.length > 1 ? " " + (gi + 1) : ""} 利用率</span>
+        <div class="label"><span>${esc(gpuLabel)}</span>
           <span class="val">${g.util_percent != null ? g.util_percent.toFixed(0) + "%" : "?"}</span></div>
         ${bar(g.util_percent)}
         <canvas class="spark" id="gpuspark-${esc(ip)}-${gi}"></canvas>
       </div>
       <div class="metric">
-        <div class="label"><span>显存</span>
+        <div class="label"><span>${esc(t("gpuMem"))}</span>
           <span class="val">${gUsedGb} / ${gMemGb} GB</span></div>
         ${bar(gMemPct)}
       </div>`;
-      if (g.name) body += `<div class="cpuinfo" title="${esc(g.name)}">${esc(g.name.trim())}</div>`;
+        if (g.name) body += `<div class="cpuinfo" title="${esc(g.name)}">${esc(g.name.trim())}</div>`;
       });
     } else if (node.gpu_count_hint != null) {
-      body += `<div class="loadline">显卡 ${node.gpu_count_hint} 块(无驱动详情)</div>`;
+      body += `<div class="loadline">${esc(t("gpuHint", { n: node.gpu_count_hint }))}</div>`;
     }
     // 网络:收发速率 sparkline(首次采样无速率时显示累计字节)
     body += `
       <div class="metric">
-        <div class="label"><span>网络</span>
+        <div class="label"><span>${esc(t("network"))}</span>
           <span class="val" id="netval-${esc(ip)}">${netLabel(node)}</span></div>
         <canvas class="spark" id="netspark-${esc(ip)}"></canvas>
       </div>`;
     body += `
-      <div class="loadline">进程数 ${node.procs != null ? node.procs : "?"} · 采集耗时 ${node.duration != null ? node.duration.toFixed(2) : "?"}s</div>
-      ${node.cpu_model ? `<div class="cpuinfo" title="${esc(node.cpu_model)}">CPU:${esc(node.cpu_model.trim())}</div>` : ""}`;
+      <div class="loadline">${esc(t("procs"))} ${node.procs != null ? node.procs : "?"} · ${esc(t("collectTime"))} ${node.duration != null ? node.duration.toFixed(2) : "?"}s</div>
+      ${node.cpu_model ? `<div class="cpuinfo" title="${esc(node.cpu_model)}">${esc(t("cpu"))}:${esc(node.cpu_model.trim())}</div>` : ""}`;
   }
   return `
     <div class="card ${node.online ? "" : "offline"}" data-ip="${esc(ip)}">
       <div class="head">
         <span class="name">${esc(node.host)}</span>
-        ${node.hostname ? `<span class="hostname" title="主机名">${esc(node.hostname)}</span>` : ""}
+        ${node.hostname ? `<span class="hostname" title="${esc(t("hostnameTitle"))}">${esc(node.hostname)}</span>` : ""}
         <span class="ip">${esc(node.ip)}</span>
         <span class="dot ${node.online ? "on" : "off"}"></span>
       </div>
@@ -697,27 +1616,27 @@ function renderTotals(nodes) {
   // 内存/存储:合并为一张卡,显示已用比例与"已用/总量"
   const usageCard = (k, used, total, percent) => `
     <div class="tcard">
-      <div class="k">${k}</div>
-      <div class="v">${fmtGb(used)} / ${fmtGb(total)} <small>GB 已用</small></div>
+      <div class="k">${esc(k)}</div>
+      <div class="v">${fmtGb(used)} / ${fmtGb(total)} <small>${esc(t("gbUsed"))}</small></div>
       ${percent != null ? bar(percent) : ""}
     </div>`;
   let html = "";
-  html += card("在线节点", online.length, `/ ${nodes.length} 台`, null);
-  html += card("总 CPU 核心", cores || "?", cores ? "核" : "", null);
-  html += usageCard("内存", memTotal - memAvail, memTotal, memPct);
-  html += usageCard("存储", diskTotal - diskAvail, diskTotal, diskPct);
-  html += card("集群负载比例", loadPct != null ? loadPct.toFixed(1) + "%" : "?",
-    loadPct != null ? "负载/核数均值" : "", loadPct);
+  html += card(t("onlineNodes"), online.length, `/ ${nodes.length} ${t("units")}`, null);
+  html += card(t("totalCores"), cores || "?", cores ? t("cores") : "", null);
+  html += usageCard(t("memUsed"), memTotal - memAvail, memTotal, memPct);
+  html += usageCard(t("storage"), diskTotal - diskAvail, diskTotal, diskPct);
+  html += card(t("clusterLoad"), loadPct != null ? loadPct.toFixed(1) + "%" : "?",
+    loadPct != null ? t("loadPerCore") : "", loadPct);
   const gpuMain = gpuCount || gpuHintOnly;
-  html += card("显卡", gpuMain || "0", gpuMain ? (gpuCount ? `块(其中 ${gpuCount} 块有驱动详情)` : "块(仅 lspci 计数)") : "", null);
+  html += card(t("gpu"), gpuMain || "0", gpuMain ? (gpuCount ? t("gpuDriver", { n: gpuCount }) : t("gpuLspci")) : "", null);
   if (gpuCount) {
-    html += card("显存已用/总量", `${(gpuMemUsed / 1024).toFixed(1)} / ${(gpuMemTotal / 1024).toFixed(1)}`,
+    html += card(t("gpuMemUsed"), `${(gpuMemUsed / 1024).toFixed(1)} / ${(gpuMemTotal / 1024).toFixed(1)}`,
       "GB", gpuMemPct);
-    html += card("GPU 平均利用率", gpuUtil != null ? gpuUtil.toFixed(0) + "%" : "?",
-      gpuUtil != null ? "有驱动数据的卡" : "", gpuUtil);
+    html += card(t("gpuAvgUtil"), gpuUtil != null ? gpuUtil.toFixed(0) + "%" : "?",
+      gpuUtil != null ? t("gpuDriverCards") : "", gpuUtil);
   }
   $("totals").innerHTML = html;
-  $("totals-time").textContent = `基于 ${online.length} 台在线主机,随实时刷新更新`;
+  $("totals-time").textContent = t("totalsTime", { n: online.length });
 }
 
 async function refreshLive() {
@@ -732,7 +1651,7 @@ async function refreshLive() {
     const grid = $("grid");
     grid.innerHTML = nodes.length
       ? nodes.map(renderCard).join("")
-      : '<span class="dim">当前没有在线节点(勾选“显示离线节点”可查看离线主机)</span>';
+      : `<span class="dim">${esc(t("noOnline"))}</span>`;
     layoutGrid(grid);
     renderTotals(all);
     // 画 sparkline:负载、网络(rx/tx 双线)、GPU 利用率
@@ -758,12 +1677,12 @@ async function refreshLive() {
     const online = all.filter((n) => n.online).length;
     const hidden = showOffline ? 0 : all.length - online;
     $("summary").textContent =
-      `在线 ${online} / ${all.length} 台,每 ${REFRESH_MS / 1000} 秒刷新` +
-      (hidden ? `(已隐藏 ${hidden} 台离线)` : "");
+      `${t("onlineNodes")} ${online} / ${all.length} ${t("units")}, ${t("refreshEvery", { n: REFRESH_MS / 1000 })}` +
+      (hidden ? t("hiddenOffline", { n: hidden }) : "");
     setConn("on");
   } catch (e) {
     setConn("off");
-    $("summary").textContent = "拉取失败:" + e.message;
+    $("summary").textContent = t("fetchFail") + ":" + e.message;
   }
 }
 
@@ -805,12 +1724,12 @@ async function loadHosts() {
   window.__hosts = data.hosts;
   const el = $("hosts-table");
   if (!data.hosts.length) {
-    el.innerHTML = '<span class="dim">暂无已配置主机</span>';
+    el.innerHTML = `<span class="dim">${esc(t("noHosts"))}</span>`;
     return;
   }
-  let html = "<table><tr><th>名字</th><th>地址</th><th>用户</th><th>端口</th><th>标签</th></tr>";
+  let html = `<table><tr><th>${esc(t("name"))}</th><th>${esc(t("address"))}</th><th>${esc(t("user"))}</th><th>${esc(t("port"))}</th><th>${esc(t("tags"))}</th></tr>`;
   for (const h of data.hosts) {
-    const tags = (h.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("");
+    const tags = (h.tags || []).map((tg) => `<span class="tag">${esc(tg)}</span>`).join("");
     html += `<tr><td>${esc(h.name || "-")}</td><td>${esc(h.ip)}</td>` +
       `<td>${esc(h.user || "-")}</td><td>${h.port}</td><td>${tags || "-"}</td></tr>`;
   }
@@ -822,10 +1741,10 @@ async function loadFormations() {
   const el = $("formations");
   const fs = data.formations || [];
   if (!fs.length) {
-    el.innerHTML = '<span class="dim">暂无阵</span>';
+    el.innerHTML = `<span class="dim">${esc(t("noFormations"))}</span>`;
     return;
   }
-  let html = "<table><tr><th>阵名</th><th>成员</th><th>说明</th></tr>";
+  let html = `<table><tr><th>${esc(t("formationName"))}</th><th>${esc(t("members"))}</th><th>${esc(t("desc"))}</th></tr>`;
   for (const f of fs) {
     html += `<tr><td>${esc(f.name)}</td><td>${esc(f.members.join(", "))}</td>` +
       `<td>${esc(f.desc || "-")}</td></tr>`;
@@ -835,7 +1754,7 @@ async function loadFormations() {
 
 function fillTargets(select) {
   select.innerHTML = "";
-  const opts = [["all", "all（所有已配置主机）"]];
+  const opts = [["all", t("allHosts")]];
   for (const h of window.__hosts || []) opts.push([h.ip, h.name || h.ip]);
   for (const [value, label] of opts) {
     const o = document.createElement("option");
@@ -847,21 +1766,21 @@ function fillTargets(select) {
 async function refreshSnapshot() {
   const target = $("snap-target").value || "all";
   $("btn-snap").disabled = true;
-  $("snap-out").innerHTML = '<span class="dim">采集进行中…</span>';
+  $("snap-out").innerHTML = `<span class="dim">${esc(t("snapRunning"))}</span>`;
   try {
     const data = await getJSON("/api/snapshot?target=" + encodeURIComponent(target));
     let html = "";
     for (const n of data.nodes) {
-      if (!n.reachable) { html += `<p><span class="bad">${esc(n.host)} 不可达</span></p>`; continue; }
-      if (!n.ok) { html += `<p><span class="warn">${esc(n.host)} 已连接但采集失败</span></p>`; continue; }
+      if (!n.reachable) { html += `<p><span class="bad">${esc(n.host)} ${esc(t("unreachable"))}</span></p>`; continue; }
+      if (!n.ok) { html += `<p><span class="warn">${esc(n.host)} ${esc(t("connectedButFail"))}</span></p>`; continue; }
       const mem = n.memory, load = n.load_average;
       html += `<pre><b>${esc(n.host)}</b>（${esc(n.ip)}）
-主机名: ${esc(n.hostname)}
-系统:   ${esc(n.os)}
-负载:   ${load ? load["1m"] + " / " + load["5m"] + " / " + load["15m"] : "未知"}
-内存:   ${mem ? mem.used_mb + " / " + mem.total_mb + " MB (" + mem.use_percent + "%)" : "未知"}
-磁盘:
-${(n.disks || []).map((d) => "  " + d.mounted_on + "  " + d.used + "/" + d.size + " (" + d.use_percent + ")").join("\\n") || "  无"}</pre>`;
+${esc(t("hostname"))}: ${esc(n.hostname)}
+${esc(t("os"))}:   ${esc(n.os)}
+${esc(t("loadAvg"))}:   ${load ? load["1m"] + " / " + load["5m"] + " / " + load["15m"] : t("unknown")}
+${esc(t("memory"))}:   ${mem ? mem.used_mb + " / " + mem.total_mb + " MB (" + mem.use_percent + "%)" : t("unknown")}
+${esc(t("disk"))}:
+${(n.disks || []).map((d) => "  " + d.mounted_on + "  " + d.used + "/" + d.size + " (" + d.use_percent + ")").join("\\n") || "  " + t("none")}</pre>`;
     }
     $("snap-out").innerHTML = html;
   } catch (e) {
@@ -874,9 +1793,9 @@ ${(n.disks || []).map((d) => "  " + d.mounted_on + "  " + d.used + "/" + d.size 
 async function runCommand() {
   const target = $("run-target").value || "all";
   const command = $("run-cmd").value.trim();
-  if (!command) { alert("请输入命令"); return; }
+  if (!command) { alert(t("enterCommand")); return; }
   $("btn-run").disabled = true;
-  $("run-out").innerHTML = '<span class="dim">执行中…</span>';
+  $("run-out").innerHTML = `<span class="dim">${esc(t("running"))}</span>`;
   try {
     const res = await fetch("/api/run", {
       method: "POST",
@@ -885,7 +1804,7 @@ async function runCommand() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.statusText);
-    let html = `<p class="dim">命令: ${esc(data.command)}</p>`;
+    let html = `<p class="dim">${esc(t("command"))}: ${esc(data.command)}</p>`;
     for (const r of data.results) {
       const mark = r.ok ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>';
       html += `<p>${mark} ${esc(r.host)} <span class="dim">(exit=${r.exit_code}, ${r.duration}s)</span>` +
@@ -902,6 +1821,8 @@ async function runCommand() {
 }
 
 async function init() {
+  applyLang();
+  initLangSwitcher();
   try {
     await loadHosts();
     await loadFormations();
@@ -910,7 +1831,7 @@ async function init() {
     $("btn-snap").onclick = refreshSnapshot;
     $("btn-run").onclick = runCommand;
   } catch (e) {
-    $("grid").innerHTML = `<span class="bad">初始化失败:${esc(e.message)}</span>`;
+    $("grid").innerHTML = `<span class="bad">${esc(t("initFail"))}:${esc(e.message)}</span>`;
   }
   startLive();
 }
