@@ -327,6 +327,11 @@ PAGE = """<!doctype html>
     display: grid; gap: 12px;
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   }
+  /* 行末只剩一台时让它占满整行,避免右侧留大片空白 */
+  .card.lonely {
+    grid-column: 1 / -1;
+  }
+  .card.lonely .card-body { max-width: 720px; }
   .card {
     background: var(--panel); border: 1px solid var(--line);
     border-radius: 10px; padding: 12px 14px; position: relative;
@@ -507,6 +512,23 @@ function bar(percent) {
   return `<div class="bar"><div class="fill ${levelClass(percent)}" style="width:${p}%"></div></div>`;
 }
 
+// 行末只剩一张卡时让它占满整行:按卡片纵向位置分行,行内只有一张就标 lonely
+function layoutGrid(grid) {
+  const cards = Array.from(grid.querySelectorAll(".card"));
+  if (cards.length < 2) return;
+  // 先清掉旧标记,再按当前布局重新计算(窗口尺寸可能变了)
+  cards.forEach((c) => c.classList.remove("lonely"));
+  const rows = new Map(); // 行顶 y -> 该行的卡片
+  for (const c of cards) {
+    const y = Math.round(c.getBoundingClientRect().top);
+    if (!rows.has(y)) rows.set(y, []);
+    rows.get(y).push(c);
+  }
+  for (const group of rows.values()) {
+    if (group.length === 1) group[0].classList.add("lonely");
+  }
+}
+
 function drawSpark(canvas, series) {
   // series: [{values: number[], color: string}, ...]
   const ctx = canvas.getContext("2d");
@@ -672,13 +694,18 @@ function renderTotals(nodes) {
       <div class="v">${v}${sub ? ` <small>${sub}</small>` : ""}</div>
       ${percent != null ? bar(percent) : ""}
     </div>`;
+  // 内存/存储:合并为一张卡,显示已用比例与"已用/总量"
+  const usageCard = (k, used, total, percent) => `
+    <div class="tcard">
+      <div class="k">${k}</div>
+      <div class="v">${fmtGb(used)} / ${fmtGb(total)} <small>GB 已用</small></div>
+      ${percent != null ? bar(percent) : ""}
+    </div>`;
   let html = "";
   html += card("在线节点", online.length, `/ ${nodes.length} 台`, null);
   html += card("总 CPU 核心", cores || "?", cores ? "核" : "", null);
-  html += card("总内存", fmtGb(memTotal), memTotal ? "GB" : "", null);
-  html += card("总可用内存", fmtGb(memAvail), memAvail ? "GB" : "", memPct);
-  html += card("总存储", fmtGb(diskTotal), diskTotal ? "GB" : "", null);
-  html += card("总可用存储", fmtGb(diskAvail), diskAvail ? "GB" : "", diskPct);
+  html += usageCard("内存", memTotal - memAvail, memTotal, memPct);
+  html += usageCard("存储", diskTotal - diskAvail, diskTotal, diskPct);
   html += card("集群负载比例", loadPct != null ? loadPct.toFixed(1) + "%" : "?",
     loadPct != null ? "负载/核数均值" : "", loadPct);
   const gpuMain = gpuCount || gpuHintOnly;
@@ -706,6 +733,7 @@ async function refreshLive() {
     grid.innerHTML = nodes.length
       ? nodes.map(renderCard).join("")
       : '<span class="dim">当前没有在线节点(勾选“显示离线节点”可查看离线主机)</span>';
+    layoutGrid(grid);
     renderTotals(all);
     // 画 sparkline:负载、网络(rx/tx 双线)、GPU 利用率
     nodes.forEach((node) => {
@@ -756,6 +784,12 @@ document.addEventListener("visibilitychange", () => {
 $("chk-offline").addEventListener("change", (e) => {
   showOffline = e.target.checked;
   refreshLive();
+});
+// 窗口尺寸变化会改变网格列数,行末单卡的判定需重算(防抖)
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => layoutGrid($("grid")), 200);
 });
 
 // ---------- 下方折叠区:清单/阵/快照/命令 ----------
