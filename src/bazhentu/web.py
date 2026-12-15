@@ -74,6 +74,93 @@ def api_hosts() -> dict:
     return {"hosts": hosts}
 
 
+def api_host_update(payload: dict) -> dict:
+    """手动更新一台主机的连接信息(账户/密码/端口/名字/标签)。
+
+    payload: {ip, name?, user?, password?, port?, tags?}。字段缺省时
+    保持原值;password 传空字符串表示清除密码(改用密钥)。
+    更新后立即验证登录,返回验证结果。
+    """
+    from .ssh import run_command
+
+    ip = (payload.get("ip") or "").strip()
+    if not ip:
+        raise ValueError("缺少 ip")
+    old = next((h for h in cfg.load_hosts() if h.ip == ip), None)
+    if old is None:
+        raise ValueError(f"未登记的主机: {ip}")
+    name = payload.get("name", old.name)
+    user = payload.get("user", old.user)
+    port = int(payload.get("port", old.port))
+    tags = payload.get("tags", old.tags)
+    if "password" in payload:
+        pw = payload["password"]
+        password = pw if pw else None  # 空字符串清除密码
+    else:
+        password = old.password
+    saved = cfg.add_host(
+        ip,
+        name=name,
+        user=user,
+        password=password,
+        port=port,
+        tags=tags,
+    )
+    # 更新后立即验证登录(同时会触发 host key 自动修复)
+    result = run_command(saved, "true", timeout=15)
+    return {
+        "ok": result.ok,
+        "ip": ip,
+        "error": result.error,
+        "message": "登录验证通过" if result.ok else f"登录验证失败: {result.error}",
+    }
+
+
+def api_hosts_refresh() -> dict:
+    """手动触发一次全部主机的连接验证(更新在线状态)。"""
+    from .ssh import check_reachable
+
+    results = []
+    for h in cfg.load_hosts():
+        ok = check_reachable(h, timeout=5)
+        results.append({"ip": h.ip, "name": h.name, "reachable": ok})
+    return {"results": results}
+
+
+# 定时自动更新:后台线程定期重验证主机可达性,结果存入共享状态
+_refresh_state = {"enabled": False, "interval": 60, "last": None, "thread": None}
+
+
+def _refresh_loop():
+    import time
+
+    while _refresh_state["enabled"]:
+        results = api_hosts_refresh()["results"]
+        _refresh_state["last"] = {"time": time.time(), "results": results}
+        time.sleep(_refresh_state["interval"])
+
+
+def api_refresh_config(payload: dict) -> dict:
+    """开启/关闭定时自动更新,或调整间隔。payload: {enabled, interval?}。"""
+    import threading
+
+    if "enabled" in payload:
+        _refresh_state["enabled"] = bool(payload["enabled"])
+    if "interval" in payload:
+        _refresh_state["interval"] = max(10, int(payload["interval"]))
+    if _refresh_state["enabled"] and _refresh_state["thread"] is None:
+        t = threading.Thread(target=_refresh_loop, daemon=True)
+        _refresh_state["thread"] = t
+        t.start()
+    elif not _refresh_state["enabled"] and _refresh_state["thread"] is not None:
+        _refresh_state["thread"] = None  # 循环自行退出
+    return {
+        "enabled": _refresh_state["enabled"],
+        "interval": _refresh_state["interval"],
+        "last": _refresh_state["last"],
+    }
+
+
 def api_formations() -> dict:
     """阵清单(含成员写法)。"""
     return {
@@ -223,13 +310,20 @@ class BztHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path != "/api/run":
+        routes = {
+            "/api/run": api_run,
+            "/api/hosts/update": api_host_update,
+            "/api/hosts/refresh": lambda p: api_hosts_refresh(),
+            "/api/refresh/config": api_refresh_config,
+        }
+        handler = routes.get(parsed.path)
+        if handler is None:
             return self._send_json(404, {"error": f"未知路径: {parsed.path}"})
         try:
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length) if length else b"{}"
             payload = json.loads(raw.decode("utf-8"))
-            self._send_json(200, api_run(payload))
+            self._send_json(200, handler(payload))
         except ValueError as exc:
             self._send_json(400, {"error": str(exc)})
         except Exception as exc:
@@ -420,6 +514,20 @@ PAGE = """<!doctype html>
   <details>
     <summary data-i18n="details">主机清单 / 阵 / 资源采集 / 命令分发</summary>
     <h2 data-i18n="hosts">主机清单</h2>
+    <div class="row" style="margin-bottom:8px">
+      <button id="btn-refresh-hosts" data-i18n="refreshHosts">刷新全部连接</button>
+      <label class="dim" style="font-weight:400;font-size:13px">
+        <input type="checkbox" id="chk-auto-refresh"> <span data-i18n="autoRefresh">定时自动更新</span>
+      </label>
+      <select id="sel-refresh-interval" style="font-size:12px;padding:3px 6px">
+        <option value="30" data-i18n="interval30">每 30 秒</option>
+        <option value="60" selected data-i18n="interval60">每 60 秒</option>
+        <option value="300" data-i18n="interval300">每 5 分钟</option>
+        <option value="600" data-i18n="interval600">每 10 分钟</option>
+      </select>
+      <span class="dim" id="refresh-status" style="font-size:12px"></span>
+    </div>
+    <div id="host-edit-panel" style="display:none"></div>
     <div id="hosts-table"><span class="dim" data-i18n="loading">加载中…</span></div>
     <h2 data-i18n="formations">阵</h2>
     <div id="formations"><span class="dim" data-i18n="loading">加载中…</span></div>
@@ -527,6 +635,23 @@ const I18N = {
     cpu: "CPU",
     hostnameTitle: "主机名",
     language: "语言",
+    password: "密码",
+    save: "保存",
+    cancel: "取消",
+    actions: "操作",
+    editHost: "编辑",
+    passUnchanged: "留空则不变",
+    saving: "保存中…",
+    updateOk: "更新并验证通过",
+    updateFail: "更新失败",
+    refreshing: "刷新中…",
+    refreshDone: "刷新完成",
+    refreshHosts: "刷新全部连接",
+    autoRefresh: "定时自动更新",
+    interval30: "每 30 秒",
+    interval60: "每 60 秒",
+    interval300: "每 5 分钟",
+    interval600: "每 10 分钟",
   },
   en: {
     title: "BaZhenTu · Live Monitor",
@@ -612,6 +737,23 @@ const I18N = {
     cpu: "CPU",
     hostnameTitle: "Hostname",
     language: "Language",
+    password: "Password",
+    save: "Save",
+    cancel: "Cancel",
+    actions: "Actions",
+    editHost: "Edit",
+    passUnchanged: "leave blank to keep",
+    saving: "Saving…",
+    updateOk: "Updated and verified",
+    updateFail: "Update failed",
+    refreshing: "Refreshing…",
+    refreshDone: "Refresh done",
+    refreshHosts: "Refresh all connections",
+    autoRefresh: "Auto refresh",
+    interval30: "Every 30s",
+    interval60: "Every 60s",
+    interval300: "Every 5 min",
+    interval600: "Every 10 min",
   },
   ja: {
     title: "八阵図 · リアルタイム監視",
@@ -697,6 +839,23 @@ const I18N = {
     cpu: "CPU",
     hostnameTitle: "ホスト名",
     language: "言語",
+    password: "パスワード",
+    save: "保存",
+    cancel: "キャンセル",
+    actions: "操作",
+    editHost: "編集",
+    passUnchanged: "空欄なら変更しない",
+    saving: "保存中…",
+    updateOk: "更新して検証しました",
+    updateFail: "更新に失敗",
+    refreshing: "更新中…",
+    refreshDone: "更新完了",
+    refreshHosts: "すべての接続を更新",
+    autoRefresh: "自動更新",
+    interval30: "30秒ごと",
+    interval60: "60秒ごと",
+    interval300: "5分ごと",
+    interval600: "10分ごと",
   },
   fr: {
     title: "BaZhenTu · Surveillance en direct",
@@ -782,6 +941,23 @@ const I18N = {
     cpu: "CPU",
     hostnameTitle: "Nom d'hôte",
     language: "Langue",
+    password: "Mot de passe",
+    save: "Enregistrer",
+    cancel: "Annuler",
+    actions: "Actions",
+    editHost: "Modifier",
+    passUnchanged: "laisser vide pour conserver",
+    saving: "Enregistrement…",
+    updateOk: "Mis à jour et vérifié",
+    updateFail: "Échec de la mise à jour",
+    refreshing: "Actualisation…",
+    refreshDone: "Actualisation terminée",
+    refreshHosts: "Actualiser toutes les connexions",
+    autoRefresh: "Actualisation auto",
+    interval30: "Toutes les 30 s",
+    interval60: "Toutes les 60 s",
+    interval300: "Toutes les 5 min",
+    interval600: "Toutes les 10 min",
   },
   ru: {
     title: "БаЧжэнЬу · Мониторинг в реальном времени",
@@ -867,6 +1043,23 @@ const I18N = {
     cpu: "CPU",
     hostnameTitle: "Имя хоста",
     language: "Язык",
+    password: "Пароль",
+    save: "Сохранить",
+    cancel: "Отмена",
+    actions: "Действия",
+    editHost: "Изменить",
+    passUnchanged: "оставьте пустым, чтобы сохранить",
+    saving: "Сохранение…",
+    updateOk: "Обновлено и проверено",
+    updateFail: "Ошибка обновления",
+    refreshing: "Обновление…",
+    refreshDone: "Обновление завершено",
+    refreshHosts: "Обновить все подключения",
+    autoRefresh: "Автообновление",
+    interval30: "Каждые 30 с",
+    interval60: "Каждые 60 с",
+    interval300: "Каждые 5 мин",
+    interval600: "Каждые 10 мин",
   },
   de: {
     title: "BaZhenTu · Live-Überwachung",
@@ -952,6 +1145,23 @@ const I18N = {
     cpu: "CPU",
     hostnameTitle: "Hostname",
     language: "Sprache",
+    password: "Passwort",
+    save: "Speichern",
+    cancel: "Abbrechen",
+    actions: "Aktionen",
+    editHost: "Bearbeiten",
+    passUnchanged: "leer lassen zum Behalten",
+    saving: "Speichern…",
+    updateOk: "Aktualisiert und geprüft",
+    updateFail: "Aktualisierung fehlgeschlagen",
+    refreshing: "Aktualisiere…",
+    refreshDone: "Aktualisierung fertig",
+    refreshHosts: "Alle Verbindungen aktualisieren",
+    autoRefresh: "Auto-Aktualisierung",
+    interval30: "Alle 30 s",
+    interval60: "Alle 60 s",
+    interval300: "Alle 5 Min",
+    interval600: "Alle 10 Min",
   },
   es: {
     title: "BaZhenTu · Monitor en vivo",
@@ -1037,6 +1247,23 @@ const I18N = {
     cpu: "CPU",
     hostnameTitle: "Nombre de host",
     language: "Idioma",
+    password: "Contraseña",
+    save: "Guardar",
+    cancel: "Cancelar",
+    actions: "Acciones",
+    editHost: "Editar",
+    passUnchanged: "dejar en blanco para conservar",
+    saving: "Guardando…",
+    updateOk: "Actualizado y verificado",
+    updateFail: "Error al actualizar",
+    refreshing: "Actualizando…",
+    refreshDone: "Actualización lista",
+    refreshHosts: "Actualizar todas las conexiones",
+    autoRefresh: "Actualización automática",
+    interval30: "Cada 30 s",
+    interval60: "Cada 60 s",
+    interval300: "Cada 5 min",
+    interval600: "Cada 10 min",
   },
   pt: {
     title: "BaZhenTu · Monitoramento ao vivo",
@@ -1122,6 +1349,23 @@ const I18N = {
     cpu: "CPU",
     hostnameTitle: "Nome do host",
     language: "Idioma",
+    password: "Senha",
+    save: "Salvar",
+    cancel: "Cancelar",
+    actions: "Ações",
+    editHost: "Editar",
+    passUnchanged: "deixe em branco para manter",
+    saving: "Salvando…",
+    updateOk: "Atualizado e verificado",
+    updateFail: "Falha ao atualizar",
+    refreshing: "Atualizando…",
+    refreshDone: "Atualização concluída",
+    refreshHosts: "Atualizar todas as conexões",
+    autoRefresh: "Atualização automática",
+    interval30: "A cada 30 s",
+    interval60: "A cada 60 s",
+    interval300: "A cada 5 min",
+    interval600: "A cada 10 min",
   },
   it: {
     title: "BaZhenTu · Monitoraggio in tempo reale",
@@ -1207,6 +1451,23 @@ const I18N = {
     cpu: "CPU",
     hostnameTitle: "Nome host",
     language: "Lingua",
+    password: "Password",
+    save: "Salva",
+    cancel: "Annulla",
+    actions: "Azioni",
+    editHost: "Modifica",
+    passUnchanged: "lascia vuoto per mantenere",
+    saving: "Salvataggio…",
+    updateOk: "Aggiornato e verificato",
+    updateFail: "Aggiornamento fallito",
+    refreshing: "Aggiornamento…",
+    refreshDone: "Aggiornamento completato",
+    refreshHosts: "Aggiorna tutte le connessioni",
+    autoRefresh: "Aggiornamento automatico",
+    interval30: "Ogni 30 s",
+    interval60: "Ogni 60 s",
+    interval300: "Ogni 5 min",
+    interval600: "Ogni 10 min",
   },
   ko: {
     title: "팔진도 · 실시간 모니터링",
@@ -1292,6 +1553,23 @@ const I18N = {
     cpu: "CPU",
     hostnameTitle: "호스트명",
     language: "언어",
+    password: "비밀번호",
+    save: "저장",
+    cancel: "취소",
+    actions: "작업",
+    editHost: "편집",
+    passUnchanged: "비워 두면 변경하지 않음",
+    saving: "저장 중…",
+    updateOk: "업데이트 및 검증 완료",
+    updateFail: "업데이트 실패",
+    refreshing: "새로 고치는 중…",
+    refreshDone: "새로 고침 완료",
+    refreshHosts: "모든 연결 새로 고침",
+    autoRefresh: "자동 새로 고침",
+    interval30: "30초마다",
+    interval60: "60초마다",
+    interval300: "5분마다",
+    interval600: "10분마다",
   },};
 
 // 当前语言:默认跟随浏览器,其次中文;用户选择存 localStorage
@@ -1719,6 +1997,86 @@ async function getJSON(url) {
   return data;
 }
 
+async function postJSON(url, payload) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload || {}),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+// 打开某台主机的编辑面板(手动更新连接信息)
+function openHostEdit(ip) {
+  const h = (window.__hosts || []).find((x) => x.ip === ip);
+  if (!h) return;
+  const panel = $("host-edit-panel");
+  panel.style.display = "block";
+  panel.innerHTML = `
+    <div class="card" style="margin:8px 0;padding:12px;border:1px solid var(--line)">
+      <b>${esc(t("editHost"))}: ${esc(h.name || h.ip)}</b>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+        <label>${esc(t("user"))} <input type="text" id="he-user" value="${esc(h.user || "")}" size="12"></label>
+        <label>${esc(t("port"))} <input type="number" id="he-port" value="${h.port}" size="5" min="1" max="65535"></label>
+        <label>${esc(t("password"))} <input type="password" id="he-pass" placeholder="${esc(t("passUnchanged"))}" size="16"></label>
+        <label>${esc(t("name"))} <input type="text" id="he-name" value="${esc(h.name || "")}" size="12"></label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="he-save">${esc(t("save"))}</button>
+        <button id="he-cancel">${esc(t("cancel"))}</button>
+        <span class="dim" id="he-status" style="font-size:12px"></span>
+      </div>
+    </div>`;
+  $("he-cancel").onclick = () => { panel.style.display = "none"; };
+  $("he-save").onclick = async () => {
+    const status = $("he-status");
+    status.textContent = t("saving");
+    const payload = {
+      ip: ip,
+      user: $("he-user").value,
+      port: parseInt($("he-port").value, 10) || 22,
+      name: $("he-name").value,
+    };
+    const pw = $("he-pass").value;
+    if (pw) payload.password = pw;
+    try {
+      const r = await postJSON("/api/hosts/update", payload);
+      status.innerHTML = r.ok
+        ? `<span class="good">${esc(t("updateOk"))}</span>`
+        : `<span class="bad">${esc(r.message || t("updateFail"))}</span>`;
+    } catch (e) {
+      status.innerHTML = `<span class="bad">${esc(t("updateFail"))}: ${esc(e.message)}</span>`;
+    }
+  };
+}
+
+// 手动刷新全部主机连接
+async function refreshAllHosts() {
+  const btn = $("btn-refresh-hosts");
+  const status = $("refresh-status");
+  btn.disabled = true;
+  status.textContent = t("refreshing");
+  try {
+    const data = await postJSON("/api/hosts/refresh", {});
+    const rs = data.results || [];
+    const ok = rs.filter((x) => x.reachable).length;
+    status.innerHTML = `<span class="${ok === rs.length ? "good" : "warn"}">${esc(t("refreshDone"))}: ${ok}/${rs.length}</span>`;
+  } catch (e) {
+    status.innerHTML = `<span class="bad">${esc(e.message)}</span>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// 定时自动更新开关
+function setAutoRefresh() {
+  const enabled = $("chk-auto-refresh").checked;
+  const interval = parseInt($("sel-refresh-interval").value, 10) || 60;
+  postJSON("/api/refresh/config", { enabled, interval }).catch(() => {});
+}
+
 async function loadHosts() {
   const data = await getJSON("/api/hosts");
   window.__hosts = data.hosts;
@@ -1727,13 +2085,17 @@ async function loadHosts() {
     el.innerHTML = `<span class="dim">${esc(t("noHosts"))}</span>`;
     return;
   }
-  let html = `<table><tr><th>${esc(t("name"))}</th><th>${esc(t("address"))}</th><th>${esc(t("user"))}</th><th>${esc(t("port"))}</th><th>${esc(t("tags"))}</th></tr>`;
+  let html = `<table><tr><th>${esc(t("name"))}</th><th>${esc(t("address"))}</th><th>${esc(t("user"))}</th><th>${esc(t("port"))}</th><th>${esc(t("tags"))}</th><th>${esc(t("actions"))}</th></tr>`;
   for (const h of data.hosts) {
     const tags = (h.tags || []).map((tg) => `<span class="tag">${esc(tg)}</span>`).join("");
     html += `<tr><td>${esc(h.name || "-")}</td><td>${esc(h.ip)}</td>` +
-      `<td>${esc(h.user || "-")}</td><td>${h.port}</td><td>${tags || "-"}</td></tr>`;
+      `<td>${esc(h.user || "-")}</td><td>${h.port}</td><td>${tags || "-"}</td>` +
+      `<td><button class="btn-edit-host" data-ip="${esc(h.ip)}">${esc(t("editHost"))}</button></td></tr>`;
   }
   el.innerHTML = html + "</table>";
+  el.querySelectorAll(".btn-edit-host").forEach((btn) => {
+    btn.onclick = () => openHostEdit(btn.getAttribute("data-ip"));
+  });
 }
 
 async function loadFormations() {
@@ -1830,6 +2192,9 @@ async function init() {
     fillTargets($("run-target"));
     $("btn-snap").onclick = refreshSnapshot;
     $("btn-run").onclick = runCommand;
+    $("btn-refresh-hosts").onclick = refreshAllHosts;
+    $("chk-auto-refresh").onchange = setAutoRefresh;
+    $("sel-refresh-interval").onchange = setAutoRefresh;
   } catch (e) {
     $("grid").innerHTML = `<span class="bad">${esc(t("initFail"))}:${esc(e.message)}</span>`;
   }

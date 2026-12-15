@@ -190,3 +190,189 @@ class TestHttpRoutes:
         assert status == 200
         assert data["results"][0]["ok"] is True
         assert data["results"][0]["stdout"] == "ok\n"
+
+class TestHostUpdate:
+    """主机更新/刷新/定时自动更新的 API 测试(不真的 SSH)。"""
+
+    def _fake_ok(self, monkeypatch):
+        from bazhentu import ssh
+        from bazhentu.ssh import CommandResult
+
+        def fake_run(host, command, **kwargs):
+            return CommandResult(
+                host=host.display, ip=host.ip, command=command, exit_code=0,
+                stdout="ok\n",
+            )
+
+        monkeypatch.setattr(ssh, "run_command", fake_run)
+
+    def test_update_missing_ip(self, cfg_dir):
+        with pytest.raises(ValueError):
+            web.api_host_update({})
+
+    def test_update_unknown_host(self, cfg_dir):
+        _write_config(cfg.config_path(), hosts=[])
+        with pytest.raises(ValueError):
+            web.api_host_update({"ip": "10.9.9.9"})
+
+    def test_update_preserves_fields(self, cfg_dir, monkeypatch):
+        """只改端口,其余字段保持原值;验证登录成功。"""
+        _write_config(
+            cfg.config_path(),
+            hosts=[{"name": "n1", "ip": "10.0.0.1", "user": "hadoop",
+                    "password": "secret", "port": 22, "tags": ["lan"]}],
+        )
+        self._fake_ok(monkeypatch)
+        result = web.api_host_update({"ip": "10.0.0.1", "port": 2222})
+        assert result["ok"] is True
+        saved = next(h for h in cfg.load_hosts() if h.ip == "10.0.0.1")
+        assert saved.port == 2222
+        assert saved.user == "hadoop"
+        assert saved.password == "secret"
+        assert saved.tags == ["lan"]
+
+    def test_update_clear_password(self, cfg_dir, monkeypatch):
+        """password 传空字符串表示清除密码(改用密钥)。"""
+        _write_config(
+            cfg.config_path(),
+            hosts=[{"name": "n1", "ip": "10.0.0.1", "user": "hadoop",
+                    "password": "secret", "port": 22}],
+        )
+        self._fake_ok(monkeypatch)
+        web.api_host_update({"ip": "10.0.0.1", "password": ""})
+        saved = next(h for h in cfg.load_hosts() if h.ip == "10.0.0.1")
+        assert saved.password is None
+
+    def test_update_reports_failure(self, cfg_dir, monkeypatch):
+        """登录验证失败时返回 ok=False 与错误信息。"""
+        from bazhentu import ssh
+        from bazhentu.ssh import CommandResult
+
+        _write_config(
+            cfg.config_path(),
+            hosts=[{"name": "n1", "ip": "10.0.0.1", "user": "hadoop"}],
+        )
+
+        def fake_fail(host, command, **kwargs):
+            return CommandResult(
+                host=host.display, ip=host.ip, command=command,
+                exit_code=None, error="连接失败",
+            )
+
+        monkeypatch.setattr(ssh, "run_command", fake_fail)
+        result = web.api_host_update({"ip": "10.0.0.1"})
+        assert result["ok"] is False
+        assert "连接失败" in result["message"]
+
+    def test_refresh_counts_reachable(self, cfg_dir, monkeypatch):
+        """刷新全部连接:统计可达/不可达。"""
+        from bazhentu import ssh
+
+        _write_config(
+            cfg.config_path(),
+            hosts=[
+                {"name": "a", "ip": "10.0.0.1"},
+                {"name": "b", "ip": "10.0.0.2"},
+                {"name": "c", "ip": "10.0.0.3"},
+            ],
+        )
+        reachable = {"10.0.0.1", "10.0.0.3"}
+        monkeypatch.setattr(
+            ssh, "check_reachable", lambda h, **k: h.ip in reachable
+        )
+        data = web.api_hosts_refresh()
+        assert len(data["results"]) == 3
+        ok = sum(1 for r in data["results"] if r["reachable"])
+        assert ok == 2
+
+    def test_refresh_config_toggle(self, cfg_dir):
+        """定时开关:开启后线程启动,关闭后停止。"""
+        web._refresh_state["enabled"] = False
+        web._refresh_state["thread"] = None
+        try:
+            r = web.api_refresh_config({"enabled": True, "interval": 30})
+            assert r["enabled"] is True
+            assert r["interval"] == 30
+            assert web._refresh_state["thread"] is not None
+            r = web.api_refresh_config({"enabled": False})
+            assert r["enabled"] is False
+            assert web._refresh_state["thread"] is None
+        finally:
+            web._refresh_state["enabled"] = False
+            web._refresh_state["thread"] = None
+
+
+class TestHostUpdateRoutes:
+    """通过真实 HTTP 路由验证主机更新/刷新/定时端点。"""
+
+    def test_update_endpoint(self, server, cfg_dir, monkeypatch):
+        from bazhentu import ssh
+        from bazhentu.ssh import CommandResult
+
+        _write_config(
+            cfg.config_path(),
+            hosts=[{"name": "n1", "ip": "10.0.0.1", "user": "hadoop"}],
+        )
+        monkeypatch.setattr(
+            ssh, "run_command",
+            lambda h, c, **k: CommandResult(
+                host=h.display, ip=h.ip, command=c, exit_code=0, stdout="ok\n"
+            ),
+        )
+        status, data = _post(
+            server + "/api/hosts/update", {"ip": "10.0.0.1", "port": 2222}
+        )
+        assert status == 200
+        assert data["ok"] is True
+
+    def test_update_endpoint_bad_ip_400(self, server, cfg_dir):
+        _write_config(cfg.config_path(), hosts=[])
+        req = urllib.request.Request(
+            server + "/api/hosts/update",
+            data=json.dumps({"ip": "10.9.9.9"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            assert False, "应返回 400"
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+
+    def test_refresh_endpoint(self, server, cfg_dir, monkeypatch):
+        from bazhentu import ssh
+
+        _write_config(
+            cfg.config_path(),
+            hosts=[{"name": "a", "ip": "10.0.0.1"}],
+        )
+        monkeypatch.setattr(ssh, "check_reachable", lambda h, **k: True)
+        status, data = _post(server + "/api/hosts/refresh", {})
+        assert status == 200
+        assert data["results"][0]["reachable"] is True
+
+    def test_refresh_config_endpoint(self, server, cfg_dir):
+        web._refresh_state["enabled"] = False
+        web._refresh_state["thread"] = None
+        try:
+            status, data = _post(
+                server + "/api/refresh/config", {"enabled": True, "interval": 30}
+            )
+            assert status == 200
+            assert data["enabled"] is True
+        finally:
+            web._refresh_state["enabled"] = False
+            web._refresh_state["thread"] = None
+
+    def test_unknown_post_path_404(self, server):
+        req = urllib.request.Request(
+            server + "/api/nope",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            assert False, "应返回 404"
+        except urllib.error.HTTPError as e:
+            assert e.code == 404

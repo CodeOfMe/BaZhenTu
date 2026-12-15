@@ -80,18 +80,46 @@ def _ssh_base_args(host: Host, *, password_mode: bool) -> list[str]:
 
 
 def _run_via_ssh(
-    host: Host, command: str, timeout: float, *, _retries: int = 1
+    host: Host, command: str, timeout: float, *, _retries: int = 3
 ) -> CommandResult:
     """通过系统 ssh 执行命令。
 
-    认证/连接类失败(常见于密码登录与 sshd 的瞬时抖动)自动重试
-    ``_retries`` 次;远端命令本身返回非零不重试。
+    认证/连接类失败(常见于密码登录与 sshd 的瞬时抖动、限流)自动重试
+    ``_retries`` 次,退避间隔递增;远端命令本身返回非零不重试。
+
+    主机密钥变更(重装系统/IP 复用后常见)会自动清除 known_hosts
+    里的旧条目并重试一次,不需要用户手动 ssh-keygen -R。
     """
     result = _run_via_ssh_once(host, command, timeout)
+    # 主机密钥变更:清掉旧密钥再试一次(只重试一次,避免循环)
+    if result.exit_code == 255 and _is_host_key_change(result.error):
+        _remove_known_host(host.ip, host.port)
+        return _run_via_ssh_once(host, command, timeout)
     if _retries > 0 and result.exit_code == 255 and _is_retryable(result.error):
-        time.sleep(0.3)
+        # 退避间隔递增:0.5s, 1s, 1.5s…给限流中的 sshd 恢复时间
+        time.sleep(0.5 * (4 - _retries))
         return _run_via_ssh(host, command, timeout, _retries=_retries - 1)
     return result
+
+
+def _is_host_key_change(error: str | None) -> bool:
+    """错误是否属于“主机密钥变更”(需要清除旧 known_hosts 条目)。"""
+    if not error:
+        return False
+    return "Host key verification failed" in error or "REMOTE HOST IDENTIFICATION" in error
+
+
+def _remove_known_host(ip: str, port: int) -> None:
+    """从 known_hosts 清除指定主机的旧密钥(用 ssh-keygen -R)。"""
+    target = f"[{ip}]:{port}" if port != 22 else ip
+    try:
+        subprocess.run(
+            ["ssh-keygen", "-R", target],
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def _is_retryable(error: str | None) -> bool:
@@ -173,10 +201,13 @@ def _explain(stderr: str, code: int | None) -> str | None:
         return "认证失败(密码或密钥不正确)"
     if "Connection refused" in s:
         return "连接被拒绝(SSH 端口未开放?)"
+    # kex_exchange_identification 要放在 Connection closed 之前:
+    # 这类错误多为中间层(代理/VPN/防火墙)在版本交换阶段切断连接,
+    # 提示用户检查网络路径,而不是笼统地说“主机宕机”。
+    if "kex_exchange_identification" in s:
+        return "握手失败(连接在版本交换阶段被切断,常见于代理/VPN/防火墙干扰,请检查网络路径)"
     if "Connection closed" in s or "Connection reset" in s:
         return "连接被关闭(主机可能宕机或 sshd 未就绪)"
-    if "kex_exchange_identification" in s:
-        return "握手失败(主机可能宕机或 sshd 未就绪)"
     if "timed out" in s.lower() or "timeout" in s.lower():
         return "连接超时"
     if "Name or service not known" in s or "Could not resolve" in s:
