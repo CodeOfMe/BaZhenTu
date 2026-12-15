@@ -326,6 +326,18 @@ PAGE = """<!doctype html>
   .cpuinfo { font-size: 11px; color: var(--dim); margin-top: 6px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .errline { font-size: 12px; color: var(--bad); margin-top: 6px; }
+  .totals {
+    display: grid; gap: 12px;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  }
+  .tcard {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px 14px;
+  }
+  .tcard .k { color: var(--dim); font-size: 12px; margin-bottom: 4px; }
+  .tcard .v { font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tcard .v small { font-size: 12px; color: var(--dim); font-weight: 400; }
+  .tcard .bar { margin-top: 8px; }
   button, select, input[type=text] {
     background: var(--panel2); color: var(--text); border: 1px solid var(--line);
     border-radius: 6px; padding: 6px 12px; font-size: 13px;
@@ -359,6 +371,9 @@ PAGE = """<!doctype html>
   <span class="pill" id="clock"></span>
 </header>
 <main>
+  <h2>集群总量 <span class="dim" id="totals-time" style="font-weight:400"></span></h2>
+  <div class="totals" id="totals"><span class="dim">采集中…</span></div>
+
   <h2>实时总览 <span class="dim" id="summary" style="font-weight:400"></span></h2>
   <div class="grid" id="grid"><span class="dim">加载中…</span></div>
 
@@ -494,6 +509,65 @@ function renderCard(node) {
     </div>`;
 }
 
+function fmtGb(kb) {
+  if (kb == null) return "?";
+  return (kb / 1048576).toFixed(1);
+}
+
+function renderTotals(nodes) {
+  const online = nodes.filter((n) => n.online);
+  let cores = 0, memTotal = 0, memAvail = 0;
+  let diskTotal = 0, diskAvail = 0, loadSum = 0, coresWithLoad = 0;
+  let gpuCount = 0, gpuMemUsed = 0, gpuMemTotal = 0, gpuUtilSum = 0, gpuNodes = 0;
+  let gpuHintOnly = 0;
+  for (const n of online) {
+    if (n.cores) cores += n.cores;
+    if (n.mem_total_kb != null) memTotal += n.mem_total_kb;
+    if (n.mem_avail_kb != null) memAvail += n.mem_avail_kb;
+    if (n.disk_total_kb != null) diskTotal += n.disk_total_kb;
+    if (n.disk_total_kb != null && n.disk_used_kb != null)
+      diskAvail += n.disk_total_kb - n.disk_used_kb;
+    if (n.load1 != null && n.cores) { loadSum += n.load1 / n.cores; coresWithLoad += 1; }
+    for (const g of n.gpus || []) {
+      gpuCount += 1;
+      if (g.mem_total_mib != null) gpuMemTotal += g.mem_total_mib;
+      if (g.mem_used_mib != null) gpuMemUsed += g.mem_used_mib;
+      if (g.util_percent != null) { gpuUtilSum += g.util_percent; gpuNodes += 1; }
+    }
+    if (!(n.gpus || []).length && n.gpu_count_hint != null) gpuHintOnly += n.gpu_count_hint;
+  }
+  const memPct = memTotal ? (100 * (memTotal - memAvail) / memTotal) : null;
+  const diskPct = diskTotal ? (100 * (diskTotal - diskAvail) / diskTotal) : null;
+  const loadPct = coresWithLoad ? (100 * loadSum / coresWithLoad) : null;
+  const gpuMemPct = gpuMemTotal ? (100 * gpuMemUsed / gpuMemTotal) : null;
+  const gpuUtil = gpuNodes ? (gpuUtilSum / gpuNodes) : null;
+  const card = (k, v, sub, percent) => `
+    <div class="tcard">
+      <div class="k">${k}</div>
+      <div class="v">${v}${sub ? ` <small>${sub}</small>` : ""}</div>
+      ${percent != null ? bar(percent) : ""}
+    </div>`;
+  let html = "";
+  html += card("在线节点", online.length, `/ ${nodes.length} 台`, null);
+  html += card("总 CPU 核心", cores || "?", cores ? "核" : "", null);
+  html += card("总内存", fmtGb(memTotal), memTotal ? "GB" : "", null);
+  html += card("总可用内存", fmtGb(memAvail), memAvail ? "GB" : "", memPct);
+  html += card("总存储", fmtGb(diskTotal), diskTotal ? "GB" : "", null);
+  html += card("总可用存储", fmtGb(diskAvail), diskAvail ? "GB" : "", diskPct);
+  html += card("集群负载比例", loadPct != null ? loadPct.toFixed(1) + "%" : "?",
+    loadPct != null ? "负载/核数均值" : "", loadPct);
+  const gpuMain = gpuCount || gpuHintOnly;
+  html += card("显卡", gpuMain || "0", gpuMain ? (gpuCount ? `块(其中 ${gpuCount} 块有驱动详情)` : "块(仅 lspci 计数)") : "", null);
+  if (gpuCount) {
+    html += card("显存已用/总量", `${(gpuMemUsed / 1024).toFixed(1)} / ${(gpuMemTotal / 1024).toFixed(1)}`,
+      "GB", gpuMemPct);
+    html += card("GPU 平均利用率", gpuUtil != null ? gpuUtil.toFixed(0) + "%" : "?",
+      gpuUtil != null ? "有驱动数据的卡" : "", gpuUtil);
+  }
+  $("totals").innerHTML = html;
+  $("totals-time").textContent = `基于 ${online.length} 台在线主机,随实时刷新更新`;
+}
+
 async function refreshLive() {
   if (paused) return;
   try {
@@ -503,6 +577,7 @@ async function refreshLive() {
     const nodes = data.nodes || [];
     const grid = $("grid");
     grid.innerHTML = nodes.map(renderCard).join("");
+    renderTotals(nodes);
     // 画 sparkline
     nodes.forEach((node) => {
       const cv = $("spark-" + node.ip);

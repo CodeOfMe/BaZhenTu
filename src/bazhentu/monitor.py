@@ -10,7 +10,7 @@ SSH 连接完成,尽量压低开销,适合几秒级轮询。
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .ssh import run_command
 from .targets import Host
@@ -31,6 +31,17 @@ echo "disk=$(df -P -x tmpfs -x devtmpfs -x overlay / 2>/dev/null | awk 'NR==2 {p
 echo "procs=$(ls /proc 2>/dev/null | grep -c '^[0-9]')"
 echo "cpu=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2 | sed 's/^ //')"
 echo "cores=$(nproc 2>/dev/null)"
+# GPU:优先 nvidia-smi(每张卡一行:型号|显存已用MiB|显存总量MiB|利用率%),
+# 没有 nvidia-smi 时退回 lspci 数显卡个数(只报个数,无显存/利用率)
+if command -v nvidia-smi >/dev/null 2>&1; then
+  nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu \
+    --format=csv,noheader,nounits 2>/dev/null | while IFS=, read -r name mu mt util; do
+    echo "gpu=$name|$mu|$mt|$util"
+  done
+else
+  cnt=$(lspci 2>/dev/null | grep -ciE 'VGA compatible controller|3D controller|Display controller')
+  echo "gpu_count=$cnt"
+fi
 echo "__BZT_END__"
 """.strip()
 
@@ -75,6 +86,8 @@ class LiveMetric:
     procs: int | None = None
     cpu_model: str = ""
     hostname: str = ""
+    gpus: list[dict] = field(default_factory=list)
+    gpu_count_hint: int | None = None
     error: str | None = None
     duration: float = 0.0
 
@@ -164,6 +177,23 @@ def collect_live(host: Host, *, backend: str = "auto") -> LiveMetric:
     if procs is not None:
         metric.procs = procs
 
+    # GPU:nvidia-smi 逐卡明细,或 lspci 个数提示
+    gpu_count = _to_int(data.get("gpu_count", ""))
+    if gpu_count is not None:
+        metric.gpu_count_hint = gpu_count
+    for line in block.splitlines():
+        if line.startswith("gpu="):
+            parts = line[4:].split("|")
+            if len(parts) >= 4:
+                metric.gpus.append(
+                    {
+                        "name": parts[0].strip(),
+                        "mem_used_mib": _to_int(parts[1]),
+                        "mem_total_mib": _to_int(parts[2]),
+                        "util_percent": _to_float(parts[3].strip().rstrip("%")),
+                    }
+                )
+
     metric.hostname = data.get("hostname", "")
     metric.ok = True
     return metric
@@ -190,6 +220,8 @@ def to_dict(metric: LiveMetric) -> dict:
         "disk_used_kb": metric.disk_used,
         "disk_percent": metric.disk_percent,
         "procs": metric.procs,
+        "gpus": metric.gpus,
+        "gpu_count_hint": metric.gpu_count_hint,
         "error": metric.error,
         "duration": round(metric.duration, 2),
     }
