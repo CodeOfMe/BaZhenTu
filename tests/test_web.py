@@ -57,7 +57,7 @@ class TestApiFunctions:
     def test_hosts_hides_password(self, cfg_dir):
         _write_config(
             cfg.config_path(),
-            hosts=[{"name": "n1", "ip": "10.0.0.1", "user": "hadoop", "password": "***"}],
+            hosts=[{"name": "n1", "ip": "10.0.0.1", "user": "hadoop", "password": "hadoop"}],
         )
         data = web.api_hosts()
         assert data["hosts"][0]["has_password"] is True

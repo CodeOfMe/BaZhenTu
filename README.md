@@ -61,6 +61,20 @@ bzt -u hadoop -p hadoop run 192.168.81.42 -- uptime   # 临时指定账户密码
 bzt scan 192.168.81.0/24              # 扫描网段内开放 SSH 的主机
 ```
 
+## 发现并导入网段内的主机
+
+网段里机器很多时,不用一台台登记,直接扫描导入:
+
+```bash
+# 只扫描:列出网段内真实的 SSH 主机(读 banner,不会被 VPN 假应答欺骗)
+bzt discover 192.168.81.0/24
+
+# 扫描 + 验证登录 + 导入配置(只导入能登上的,打标签便于筛选)
+bzt -u hadoop -p hadoop discover 192.168.81.0/24 --import --tag lan81
+```
+
+导入后这些主机就出现在 `bzt hosts list` 与 Web 页面的主机清单里,可以直接参与快照、汇总与分发。
+
 ## 命令一览
 
 | 命令 | 作用 |
@@ -72,6 +86,7 @@ bzt scan 192.168.81.0/24              # 扫描网段内开放 SSH 的主机
 | `bzt run [目标...] -- 命令` | 批量并发执行命令 |
 | `bzt script [目标...] -f 脚本` | 批量下发脚本执行 |
 | `bzt push/pull 目标 本地 远端` | 文件分发/回收 |
+| `bzt discover 网段 [--import]` | 发现网段内 SSH 主机,可验证登录并导入 |
 | `bzt scan 网段` | 扫描开放 SSH 的主机 |
 
 全局选项:`-u/--user`、`-p/--password`、`--port`、`-j/--jobs`(并发度)、`--timeout`、`--backend`、`--json`。放在子命令之前,如 `bzt --json snapshot all`。

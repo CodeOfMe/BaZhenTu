@@ -378,6 +378,41 @@ def _cmd_aggregate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_discover(args: argparse.Namespace) -> int:
+    from . import discover
+
+    defaults = cfg.load_defaults()
+    user = args.user or defaults.get("user")
+    password = args.password if args.password is not None else defaults.get("password")
+
+    def note(msg: str) -> None:
+        _say(msg, color="dim")
+
+    if args.import_:
+        if not user:
+            _die("导入需要登录用户:-u 或配置 defaults.user")
+        imported = discover.discover_and_import(
+            args.cidr,
+            user=user,
+            password=password,
+            port=args.port or 22,
+            tag=args.tag,
+            on_note=note,
+        )
+        _say(f"共导入 {len(imported)} 台主机", color="green")
+        return 0
+
+    found = discover.scan_network(args.cidr, port=args.port or 22)
+    if not found:
+        _say("未发现 SSH 主机")
+        return 1
+    for d in found:
+        _say(f"  {d.ip}:{d.port}  {d.banner}")
+    _say(f"共发现 {len(found)} 台真实 SSH 主机", color="bold")
+    _say("加 --import -u 用户 -p 密码 可验证登录并导入配置", color="dim")
+    return 0
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     from . import web
 
@@ -386,6 +421,9 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
+    """扫描网段:读 SSH banner,避免 VPN/网关假应答误报。"""
+    from . import discover
+
     try:
         addrs = expand_target(args.cidr)
     except ValueError as exc:
@@ -394,10 +432,15 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         _die("请给出网段,如 192.168.81.0/24")
     _say(f"扫描 {len(addrs)} 个地址 ...", color="dim")
     found = [
-        addr for addr in addrs if check_reachable(Host(ip=addr, port=args.port), timeout=2)
+        d
+        for d in (
+            discover.DiscoveredHost(ip=a, port=args.port or 22, banner=discover.ssh_banner(a, args.port or 22))
+            for a in addrs
+        )
+        if d.is_ssh
     ]
-    for addr in found:
-        _say(f"  {addr}:{args.port} 开放 SSH", color="green")
+    for d in found:
+        _say(f"  {d.ip}:{d.port} 开放 SSH ({d.banner})", color="green")
     _say(f"共发现 {len(found)} 台", color="bold")
     return 0
 
@@ -473,7 +516,8 @@ def build_parser() -> argparse.ArgumentParser:
         "-p", "--password", help="SSH 密码(覆盖配置 defaults;需要 sshpass)"
     )
     parser.add_argument(
-        "--port", type=int, default=0, help="SSH 端口(默认取配置或 22)"
+        "--port", type=int, default=0,
+        help="SSH 端口(缺省取配置 defaults.port 或 22;子命令自带默认端口的以子命令为准)",
     )
     parser.add_argument(
         "-j", "--jobs", type=int, default=16, metavar="N", help="并发主机数(默认 16)"
@@ -585,6 +629,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--port", type=int, default=8800, help="监听端口(默认 8800)"
     )
     p_serve.set_defaults(func=_cmd_serve)
+
+    # discover
+    p_disc = sub.add_parser("discover", help="发现网段内的 SSH 主机并可导入配置")
+    p_disc.add_argument("cidr", help="网段,如 192.168.81.0/24")
+    p_disc.add_argument(
+        "--import", dest="import_", action="store_true",
+        help="验证登录并导入配置(需 -u/-p)",
+    )
+    p_disc.add_argument("--tag", help="给导入的主机打标签")
+    p_disc.set_defaults(func=_cmd_discover)
 
     # scan
     p_scan = sub.add_parser("scan", help="扫描网段内开放 SSH 的主机")
