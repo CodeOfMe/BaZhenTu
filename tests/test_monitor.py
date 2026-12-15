@@ -16,6 +16,7 @@ memtotal=15843200
 memavail=11020480
 disk=123456789 45678910 70%
 procs=517
+net=123456789 98765432
 cpu=AMD Ryzen 9 9950X 16-Core Processor
 cores=32
 gpu=NVIDIA GeForce RTX 4090|1024|24564|15
@@ -70,6 +71,8 @@ class TestCollectLive:
         assert 0 <= m.mem_percent <= 100
         assert m.disk_percent == pytest.approx(70.0)
         assert "Ryzen" in m.cpu_model
+        assert m.net_rx_bytes == 123456789
+        assert m.net_tx_bytes == 98765432
 
     def test_gpu_parsed(self, monkeypatch):
         self._fake_run(monkeypatch, SAMPLE_OUTPUT)

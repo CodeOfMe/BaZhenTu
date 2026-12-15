@@ -405,8 +405,10 @@ const REFRESH_MS = 5000;
 let timer = null;
 let paused = false;
 // 每台主机保留最近 40 个负载采样,用于 sparkline
-const history = {};   // ip -> {load: number[], mem: number[]}
+const history = {};   // ip -> {load:[], mem:[], rx:[], tx:[], gpu:[]}
 const MAX_HIST = 40;
+// 上次采样的网络字节计数器,用于差分计算速率
+const lastNet = {};   // ip -> {rx: number, tx: number, ts: number}
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -433,37 +435,91 @@ function levelClass(percent) {
   return "ok";
 }
 
+// 字节速率格式化为人类可读(autoscale)
+function fmtRate(bytesPerSec) {
+  if (bytesPerSec == null) return "?";
+  const units = ["B/s", "KB/s", "MB/s", "GB/s"];
+  let v = bytesPerSec, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+  return v.toFixed(i === 0 ? 0 : 1) + " " + units[i];
+}
+
+function fmtBytes(b) {
+  if (b == null) return "?";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = b, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+  return v.toFixed(1) + " " + units[i];
+}
+
+// 网络标签:有速率历史显示当前速率,否则显示累计字节
+function netLabel(node) {
+  const h = history[node.ip];
+  if (h && h.rx.length) {
+    const rx = h.rx[h.rx.length - 1];
+    const tx = h.tx[h.tx.length - 1];
+    return `↓${fmtRate(rx)} ↑${fmtRate(tx)}`;
+  }
+  if (node.net_rx_bytes != null) {
+    return `累计 ↓${fmtBytes(node.net_rx_bytes)} ↑${fmtBytes(node.net_tx_bytes)}`;
+  }
+  return "?";
+}
+
 function bar(percent) {
   const p = Math.max(0, Math.min(100, percent ?? 0));
   return `<div class="bar"><div class="fill ${levelClass(percent)}" style="width:${p}%"></div></div>`;
 }
 
-function drawSpark(canvas, values, color) {
+function drawSpark(canvas, series) {
+  // series: [{values: number[], color: string}, ...]
   const ctx = canvas.getContext("2d");
   const w = canvas.width = canvas.offsetWidth * 2;
   const h = canvas.height = canvas.offsetHeight * 2;
   ctx.clearRect(0, 0, w, h);
-  if (values.length < 2) return;
-  const max = Math.max(...values, 0.001);
-  ctx.beginPath();
-  values.forEach((v, i) => {
-    const x = (i / (MAX_HIST - 1)) * w;
-    const y = h - (v / max) * (h - 4) - 2;
-    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-  });
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.stroke();
+  const all = series.flatMap((s) => s.values);
+  if (all.length < 2) return;
+  const max = Math.max(...all, 0.001);
+  for (const s of series) {
+    if (s.values.length < 2) continue;
+    ctx.beginPath();
+    s.values.forEach((v, i) => {
+      const x = (i / (MAX_HIST - 1)) * w;
+      const y = h - (v / max) * (h - 4) - 2;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
 }
 
 function renderCard(node) {
   const ip = node.ip;
-  const h = (history[ip] = history[ip] || { load: [], mem: [] });
+  const h = (history[ip] = history[ip] || { load: [], mem: [], rx: [], tx: [], gpu: [] });
   if (node.online) {
     if (node.load1 != null) h.load.push(node.load1);
     if (node.mem_percent != null) h.mem.push(node.mem_percent);
+    // 网络速率:用相邻两次采样的字节差分 / 时间差
+    if (node.net_rx_bytes != null && node.net_tx_bytes != null) {
+      const prev = lastNet[ip];
+      if (prev && node.timestamp > prev.ts) {
+        const dt = node.timestamp - prev.ts;
+        const rxRate = Math.max(0, (node.net_rx_bytes - prev.rx) / dt);
+        const txRate = Math.max(0, (node.net_tx_bytes - prev.tx) / dt);
+        h.rx.push(rxRate);
+        h.tx.push(txRate);
+      }
+      lastNet[ip] = { rx: node.net_rx_bytes, tx: node.net_tx_bytes, ts: node.timestamp };
+    }
+    // GPU:取第一块卡的利用率历史,用于 sparkline
+    const g0 = (node.gpus || [])[0];
+    if (g0 && g0.util_percent != null) h.gpu.push(g0.util_percent);
     if (h.load.length > MAX_HIST) h.load.shift();
     if (h.mem.length > MAX_HIST) h.mem.shift();
+    if (h.rx.length > MAX_HIST) h.rx.shift();
+    if (h.tx.length > MAX_HIST) h.tx.shift();
+    if (h.gpu.length > MAX_HIST) h.gpu.shift();
   }
   const cores = node.cores;
   const loadPct = cores && node.load1 != null
@@ -494,7 +550,39 @@ function renderCard(node) {
         <div class="label"><span>磁盘(根分区)</span>
           <span class="val">${node.disk_percent != null ? node.disk_percent.toFixed(0) + "%" : "?"} / ${diskGb} GB</span></div>
         ${bar(node.disk_percent)}
+      </div>`;
+    // GPU:有驱动数据时逐卡显示利用率与显存 bar
+    const gpus = node.gpus || [];
+    if (gpus.length) {
+      gpus.forEach((g, gi) => {
+        const gMemPct = g.mem_total_mib ? (100 * (g.mem_used_mib || 0) / g.mem_total_mib) : null;
+        const gMemGb = g.mem_total_mib ? (g.mem_total_mib / 1024).toFixed(1) : "?";
+        const gUsedGb = g.mem_used_mib != null ? (g.mem_used_mib / 1024).toFixed(1) : "?";
+        body += `
+      <div class="metric">
+        <div class="label"><span>GPU${gpus.length > 1 ? " " + (gi + 1) : ""} 利用率</span>
+          <span class="val">${g.util_percent != null ? g.util_percent.toFixed(0) + "%" : "?"}</span></div>
+        ${bar(g.util_percent)}
+        <canvas class="spark" id="gpuspark-${esc(ip)}-${gi}"></canvas>
       </div>
+      <div class="metric">
+        <div class="label"><span>显存</span>
+          <span class="val">${gUsedGb} / ${gMemGb} GB</span></div>
+        ${bar(gMemPct)}
+      </div>`;
+      if (g.name) body += `<div class="cpuinfo" title="${esc(g.name)}">${esc(g.name.trim())}</div>`;
+      });
+    } else if (node.gpu_count_hint != null) {
+      body += `<div class="loadline">显卡 ${node.gpu_count_hint} 块(无驱动详情)</div>`;
+    }
+    // 网络:收发速率 sparkline(首次采样无速率时显示累计字节)
+    body += `
+      <div class="metric">
+        <div class="label"><span>网络</span>
+          <span class="val" id="netval-${esc(ip)}">${netLabel(node)}</span></div>
+        <canvas class="spark" id="netspark-${esc(ip)}"></canvas>
+      </div>`;
+    body += `
       <div class="loadline">进程数 ${node.procs != null ? node.procs : "?"} · 采集耗时 ${node.duration != null ? node.duration.toFixed(2) : "?"}s</div>
       ${node.cpu_model ? `<div class="cpuinfo" title="${esc(node.cpu_model)}">CPU:${esc(node.cpu_model.trim())}</div>` : ""}`;
   }
@@ -578,11 +666,25 @@ async function refreshLive() {
     const grid = $("grid");
     grid.innerHTML = nodes.map(renderCard).join("");
     renderTotals(nodes);
-    // 画 sparkline
+    // 画 sparkline:负载、网络(rx/tx 双线)、GPU 利用率
     nodes.forEach((node) => {
-      const cv = $("spark-" + node.ip);
       const h = history[node.ip];
-      if (cv && h && h.load.length > 1) drawSpark(cv, h.load, "#58a6ff");
+      if (!h) return;
+      const loadCv = $("spark-" + node.ip);
+      if (loadCv && h.load.length > 1)
+        drawSpark(loadCv, [{ values: h.load, color: "#58a6ff" }]);
+      const netCv = $("netspark-" + node.ip);
+      if (netCv && (h.rx.length > 1 || h.tx.length > 1))
+        drawSpark(netCv, [
+          { values: h.rx, color: "#3fb96c" },
+          { values: h.tx, color: "#d29922" },
+        ]);
+      const gpus = node.gpus || [];
+      gpus.forEach((g, gi) => {
+        const gCv = $("gpuspark-" + node.ip + "-" + gi);
+        if (gCv && h.gpu.length > 1)
+          drawSpark(gCv, [{ values: h.gpu, color: "#bc8cff" }]);
+      });
     });
     const online = nodes.filter((n) => n.online).length;
     $("summary").textContent = `在线 ${online} / ${nodes.length} 台,每 ${REFRESH_MS / 1000} 秒刷新`;

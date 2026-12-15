@@ -29,6 +29,8 @@ echo "memtotal=$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null)"
 echo "memavail=$(awk '/MemAvailable/ {print $2}' /proc/meminfo 2>/dev/null)"
 echo "disk=$(df -P -x tmpfs -x devtmpfs -x overlay / 2>/dev/null | awk 'NR==2 {print $2,$3,$5}')"
 echo "procs=$(ls /proc 2>/dev/null | grep -c '^[0-9]')"
+# 网络:汇总物理网卡(排除 lo)的收/发字节数,用于计算速率
+echo "net=$(awk -F: '/:/{iface=$1; gsub(/[ ]/,"",iface); if(iface!"lo"){n=split($2,f," "); rx+=f[1]; tx+=f[9]}} END{print rx+0,tx+0}' /proc/net/dev 2>/dev/null)"
 echo "cpu=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2 | sed 's/^ //')"
 echo "cores=$(nproc 2>/dev/null)"
 # GPU:优先 nvidia-smi(每张卡一行:型号|显存已用MiB|显存总量MiB|利用率%),
@@ -88,6 +90,10 @@ class LiveMetric:
     hostname: str = ""
     gpus: list[dict] = field(default_factory=list)
     gpu_count_hint: int | None = None
+    net_rx_bytes: int | None = None
+    net_tx_bytes: int | None = None
+    net_rx_rate: float | None = None
+    net_tx_rate: float | None = None
     error: str | None = None
     duration: float = 0.0
 
@@ -194,6 +200,13 @@ def collect_live(host: Host, *, backend: str = "auto") -> LiveMetric:
                     }
                 )
 
+    # 网络:记录收发字节计数器;速率由前端用相邻两次采样差分计算
+    net = data.get("net", "")
+    nparts = net.split()
+    if len(nparts) >= 2:
+        metric.net_rx_bytes = _to_int(nparts[0])
+        metric.net_tx_bytes = _to_int(nparts[1])
+
     metric.hostname = data.get("hostname", "")
     metric.ok = True
     return metric
@@ -222,6 +235,10 @@ def to_dict(metric: LiveMetric) -> dict:
         "procs": metric.procs,
         "gpus": metric.gpus,
         "gpu_count_hint": metric.gpu_count_hint,
+        "net_rx_bytes": metric.net_rx_bytes,
+        "net_tx_bytes": metric.net_tx_bytes,
+        "net_rx_rate": metric.net_rx_rate,
+        "net_tx_rate": metric.net_tx_rate,
         "error": metric.error,
         "duration": round(metric.duration, 2),
     }
