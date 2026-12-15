@@ -146,6 +146,61 @@ class TestDiscoverAndImport:
         )
         assert imported[0].tags == ["gpu"]
 
+    def test_try_passwords_first_success_wins(self, tmp_path, monkeypatch):
+        # 多候选密码:第一个失败、第二个成功,导入的密码应为成功的那个
+        monkeypatch.setenv("BZT_CONFIG_DIR", str(tmp_path))
+        fake = [DiscoveredHost(ip="10.0.0.9", banner="SSH-2.0-Fake")]
+        monkeypatch.setattr(discover, "scan_network", lambda cidr, **k: fake)
+        tried: list[str | None] = []
+
+        def fake_verify(d, *, user, password=None, **k):
+            tried.append(password)
+            return password == "second"
+
+        monkeypatch.setattr(discover, "verify_login", fake_verify)
+        imported = discover.discover_and_import(
+            "10.0.0.0/30",
+            user="hadoop",
+            password="first",
+            try_passwords=["second"],
+        )
+        assert [h.ip for h in imported] == ["10.0.0.9"]
+        assert tried == ["first", "second"]  # 按顺序尝试,命中即停
+        hosts = cfg.load_hosts()
+        assert hosts[0].password == "second"
+
+    def test_falls_back_to_keyless(self, tmp_path, monkeypatch):
+        # 所有候选密码都失败时,回退试一次免密登录
+        monkeypatch.setenv("BZT_CONFIG_DIR", str(tmp_path))
+        fake = [DiscoveredHost(ip="10.0.0.7", banner="SSH-2.0-Fake")]
+        monkeypatch.setattr(discover, "scan_network", lambda cidr, **k: fake)
+        tried: list[str | None] = []
+
+        def fake_verify(d, *, user, password=None, **k):
+            tried.append(password)
+            return password is None  # 只有免密能过
+
+        monkeypatch.setattr(discover, "verify_login", fake_verify)
+        imported = discover.discover_and_import(
+            "10.0.0.0/30", user="hadoop", try_passwords=["bad1", "bad2"]
+        )
+        assert [h.ip for h in imported] == ["10.0.0.7"]
+        assert tried == ["bad1", "bad2", None]  # 候选失败后回退免密
+        hosts = cfg.load_hosts()
+        assert hosts[0].password is None
+
+    def test_all_fail_skips_host(self, tmp_path, monkeypatch):
+        # 候选密码与免密都失败:不导入
+        monkeypatch.setenv("BZT_CONFIG_DIR", str(tmp_path))
+        fake = [DiscoveredHost(ip="10.0.0.8", banner="SSH-2.0-Fake")]
+        monkeypatch.setattr(discover, "scan_network", lambda cidr, **k: fake)
+        monkeypatch.setattr(discover, "verify_login", lambda d, **k: False)
+        imported = discover.discover_and_import(
+            "10.0.0.0/30", user="hadoop", try_passwords=["bad"]
+        )
+        assert imported == []
+        assert cfg.load_hosts() == []
+
 
 class TestDefaultName:
     def test_numeric_ip(self):

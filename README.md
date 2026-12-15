@@ -71,6 +71,11 @@ bzt discover 192.168.81.0/24
 
 # 扫描 + 验证登录 + 导入配置(只导入能登上的,打标签便于筛选)
 bzt -u hadoop -p hadoop discover 192.168.81.0/24 --import --tag lan81
+
+# 多个网段密码不同时,用 --try-password 给多个候选密码逐个尝试
+# (首个成功的生效;全部失败还会回退试一次免密登录)
+bzt -u hadoop discover 192.168.111.0/24 --import --tag lan111 \
+  --try-password yaominghou --try-password hadoop
 ```
 
 导入后这些主机就出现在 `bzt hosts list` 与 Web 页面的主机清单里,可以直接参与快照、汇总与分发。
@@ -86,7 +91,7 @@ bzt -u hadoop -p hadoop discover 192.168.81.0/24 --import --tag lan81
 | `bzt run [目标...] -- 命令` | 批量并发执行命令 |
 | `bzt script [目标...] -f 脚本` | 批量下发脚本执行 |
 | `bzt push/pull 目标 本地 远端` | 文件分发/回收 |
-| `bzt discover 网段 [--import]` | 发现网段内 SSH 主机,可验证登录并导入 |
+| `bzt discover 网段 [--import] [--try-password 密码]` | 发现网段内 SSH 主机,可验证登录并导入;多候选密码逐个尝试 |
 | `bzt scan 网段` | 扫描开放 SSH 的主机 |
 
 全局选项:`-u/--user`、`-p/--password`、`--port`、`-j/--jobs`(并发度)、`--timeout`、`--backend`、`--json`。放在子命令之前,如 `bzt --json snapshot all`。

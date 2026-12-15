@@ -395,6 +395,7 @@ def _cmd_discover(args: argparse.Namespace) -> int:
             args.cidr,
             user=user,
             password=password,
+            try_passwords=args.try_password,
             port=args.port or 22,
             tag=args.tag,
             on_note=note,
@@ -636,6 +637,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_disc.add_argument(
         "--import", dest="import_", action="store_true",
         help="验证登录并导入配置(需 -u/-p)",
+    )
+    p_disc.add_argument(
+        "--try-password", dest="try_password", action="append", default=[],
+        metavar="密码",
+        help="候选密码,可多次;逐个尝试,首个成功的生效(适合多网段密码不同)",
     )
     p_disc.add_argument("--tag", help="给导入的主机打标签")
     p_disc.set_defaults(func=_cmd_discover)

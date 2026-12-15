@@ -110,6 +110,7 @@ def discover_and_import(
     *,
     user: str,
     password: str | None = None,
+    try_passwords: list[str] | None = None,
     port: int = 22,
     tag: str | None = None,
     skip_existing: bool = True,
@@ -120,29 +121,41 @@ def discover_and_import(
     Args:
         cidr: 网段写法。
         user/password: 用于验证登录的凭据。
+        try_passwords: 候选密码列表;给定后逐个尝试,首个成功的生效。
+            与 ``password`` 合并去重(顺序:password 在前)。
         tag: 给导入的主机打的标签(便于以后按标签筛选)。
         skip_existing: 已登记的主机是否跳过(默认跳过,不覆盖)。
     """
     discovered = scan_network(cidr, port=port)
     on_note(f"发现 {len(discovered)} 台 SSH 主机,开始验证登录 …")
+    candidates: list[str] = []
+    for pw in [password, *(try_passwords or [])]:
+        if pw is not None and pw not in candidates:
+            candidates.append(pw)
     imported: list[Host] = []
     for d in discovered:
         if skip_existing and any(h.ip == d.ip for h in cfg.load_hosts()):
             on_note(f"  跳过已登记: {d.ip}")
             continue
-        if verify_login(d, user=user, password=password):
-            h = cfg.add_host(
-                d.ip,
-                name=_default_name(d.ip),
-                user=user,
-                password=password,
-                port=port,
-                tags=[tag] if tag else None,
-            )
-            imported.append(h)
-            on_note(f"  导入成功: {d.ip} ({d.banner})")
-        else:
+        # 逐个尝试候选密码;全部失败后再试一次免密(密钥/空密码)
+        ok_pw: str | None = None
+        for pw in candidates:
+            if verify_login(d, user=user, password=pw):
+                ok_pw = pw
+                break
+        if ok_pw is None and not verify_login(d, user=user, password=None):
             on_note(f"  登录失败: {d.ip}")
+            continue
+        h = cfg.add_host(
+            d.ip,
+            name=_default_name(d.ip),
+            user=user,
+            password=ok_pw,
+            port=port,
+            tags=[tag] if tag else None,
+        )
+        imported.append(h)
+        on_note(f"  导入成功: {d.ip} ({d.banner})")
     return imported
 
 
