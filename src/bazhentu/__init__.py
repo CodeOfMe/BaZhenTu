@@ -4,4 +4,10 @@
 密码登录与主机密钥校验支持。
 """
 
-__version__ = "0.1.0"
+try:
+    # 版本号唯一来源是包元数据(pyproject.toml),避免两处硬编码失步
+    from importlib.metadata import version as _pkg_version
+
+    __version__ = _pkg_version("bazhentu")
+except Exception:  # 源码树未安装时的兜底
+    __version__ = "0.0.0.dev0"
