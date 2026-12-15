@@ -21,12 +21,38 @@ import json
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, config as cfg, fleet, resources, tasks
+from . import __version__, config as cfg, fleet, monitor, resources, tasks
 from .ssh import map_over_hosts
 
 # 采集/汇总/执行共用的默认超时与并发
 _TIMEOUT = 60.0
 _JOBS = 16
+
+# 实时指标的缓存时长(秒):多个浏览器同时打开时避免重复 SSH 采集
+_LIVE_CACHE_TTL = 3.0
+_live_cache: dict = {"ts": 0.0, "data": None}
+
+
+def api_live(max_age: float = _LIVE_CACHE_TTL) -> dict:
+    """实时指标:采集所有已配置主机的瞬时状态,带短时缓存。
+
+    缓存只按时间失效,不按目标区分:仪表盘始终展示全部主机,
+    缓存命中时直接返回上次结果,避免多客户端并发重复采集。
+    """
+    import time
+
+    now = time.monotonic()
+    if _live_cache["data"] is not None and now - _live_cache["ts"] < max_age:
+        return _live_cache["data"]
+    hosts = cfg.load_hosts()
+    metrics = monitor.collect_live_many(hosts, max_workers=_JOBS)
+    payload = {
+        "server_time": time.time(),
+        "nodes": [monitor.to_dict(m) for m in metrics],
+    }
+    _live_cache["ts"] = now
+    _live_cache["data"] = payload
+    return payload
 
 
 # ---------------------------------------------------------------- API 实现
@@ -185,6 +211,8 @@ class BztHandler(BaseHTTPRequestHandler):
                 return self._send_json(200, api_snapshot(parsed.query))
             if path == "/api/aggregate":
                 return self._send_json(200, api_aggregate(parsed.query))
+            if path == "/api/live":
+                return self._send_json(200, api_live())
             if path in ("/", "/index.html"):
                 return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
             self._send_json(404, {"error": f"未知路径: {path}"})
@@ -233,108 +261,119 @@ PAGE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>八阵图</title>
+<title>八阵图 · 实时监控</title>
 <style>
   :root {
-    --bg: #0f1420; --panel: #171e2e; --panel2: #1e2740;
-    --text: #d7dce8; --dim: #8a93a8; --line: #2a3550;
-    --ok: #3fb96cf; --bad: #e5534b; --warn: #d29922; --accent: #58a6ff;
+    --bg: #0b1020; --panel: #141b2e; --panel2: #1c2740; --line: #2a3550;
+    --text: #d7dce8; --dim: #8a93a8;
+    --ok: #3fb96c; --warn: #d29922; --bad: #e5534b; --accent: #58a6ff;
+    --offline: #555f75;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; background: var(--bg); color: var(--text);
-    font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    font: 14px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   }
   header {
-    display: flex; align-items: baseline; gap: 12px;
-    padding: 14px 22px; border-bottom: 1px solid var(--line);
-    background: var(--panel);
+    position: sticky; top: 0; z-index: 10;
+    display: flex; align-items: center; gap: 14px;
+    padding: 12px 20px; background: var(--panel);
+    border-bottom: 1px solid var(--line);
   }
-  header h1 { font-size: 18px; margin: 0; letter-spacing: 2px; }
+  header h1 { font-size: 17px; margin: 0; letter-spacing: 2px; }
   header .sub { color: var(--dim); font-size: 12px; }
-  main { padding: 18px 22px 60px; max-width: 1100px; margin: 0 auto; }
-  section { margin-bottom: 26px; }
+  header .spacer { flex: 1; }
+  .pill {
+    font-size: 12px; padding: 3px 10px; border-radius: 12px;
+    border: 1px solid var(--line); color: var(--dim);
+  }
+  .pill.on { color: var(--ok); border-color: var(--ok); }
+  .pill.off { color: var(--bad); border-color: var(--bad); }
+  main { padding: 16px 20px 60px; max-width: 1280px; margin: 0 auto; }
   h2 {
-    font-size: 15px; margin: 0 0 10px; color: var(--accent);
+    font-size: 14px; margin: 22px 0 10px; color: var(--accent);
     border-left: 3px solid var(--accent); padding-left: 8px;
   }
-  .cards { display: flex; flex-wrap: wrap; gap: 12px; }
+  .grid {
+    display: grid; gap: 12px;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  }
   .card {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
-    padding: 12px 16px; min-width: 150px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px 14px; position: relative;
   }
-  .card .k { color: var(--dim); font-size: 12px; }
-  .card .v { font-size: 22px; font-weight: 600; margin-top: 2px; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td {
-    text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line);
-    font-size: 13px; vertical-align: top;
+  .card.offline { opacity: .55; }
+  .card .head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+  .card .name { font-weight: 600; font-size: 14px; }
+  .card .ip { color: var(--dim); font-size: 12px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; margin-left: auto; }
+  .dot.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .dot.off { background: var(--bad); }
+  .metric { margin: 7px 0; }
+  .metric .label {
+    display: flex; justify-content: space-between;
+    font-size: 12px; color: var(--dim); margin-bottom: 3px;
   }
-  th { color: var(--dim); font-weight: 500; }
-  .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
-  .dim { color: var(--dim); }
-  button {
+  .metric .label .val { color: var(--text); font-variant-numeric: tabular-nums; }
+  .bar { height: 7px; background: var(--panel2); border-radius: 4px; overflow: hidden; }
+  .bar .fill { height: 100%; border-radius: 4px; transition: width .4s; }
+  .fill.ok { background: var(--ok); }
+  .fill.warn { background: var(--warn); }
+  .fill.bad { background: var(--bad); }
+  .loadline { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .loadline b { color: var(--text); font-size: 13px; }
+  canvas.spark { width: 100%; height: 34px; margin-top: 6px; display: block; }
+  .cpuinfo { font-size: 11px; color: var(--dim); margin-top: 6px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .errline { font-size: 12px; color: var(--bad); margin-top: 6px; }
+  button, select, input[type=text] {
     background: var(--panel2); color: var(--text); border: 1px solid var(--line);
-    border-radius: 6px; padding: 6px 14px; cursor: pointer; font-size: 13px;
+    border-radius: 6px; padding: 6px 12px; font-size: 13px;
   }
+  button { cursor: pointer; }
   button:hover { border-color: var(--accent); }
   button:disabled { opacity: .5; cursor: default; }
-  input[type=text], select {
-    background: var(--panel2); color: var(--text); border: 1px solid var(--line);
-    border-radius: 6px; padding: 6px 10px; font-size: 13px;
-  }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  th { color: var(--dim); font-weight: 500; }
   pre {
     background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
     padding: 10px; overflow-x: auto; font-size: 12px; margin: 6px 0;
     white-space: pre-wrap; word-break: break-all;
   }
-  .tag {
-    display: inline-block; background: var(--panel2); border: 1px solid var(--line);
-    border-radius: 10px; padding: 0 8px; font-size: 12px; color: var(--dim);
-    margin-right: 4px;
-  }
-  #status { color: var(--dim); font-size: 12px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  .dim { color: var(--dim); }
+  .tag { display: inline-block; background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 10px; padding: 0 8px; font-size: 12px; color: var(--dim); margin-right: 4px; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 </style>
 </head>
 <body>
 <header>
   <h1>八阵图</h1>
-  <span class="sub">批量管理主机资源与分发任务</span>
-  <span style="flex:1"></span>
-  <span id="status">加载中…</span>
+  <span class="sub">集群实时监控</span>
+  <span class="spacer"></span>
+  <span class="pill" id="conn">连接中…</span>
+  <span class="pill" id="clock"></span>
 </header>
 <main>
-  <section>
-    <h2>集群汇总</h2>
-    <div class="row">
-      <label>目标 <select id="agg-target"></select></label>
-      <button id="btn-agg">刷新汇总</button>
-      <span class="dim" id="agg-time"></span>
-    </div>
-    <div class="cards" id="agg-cards"><span class="dim">点击“刷新汇总”查看</span></div>
-  </section>
+  <h2>实时总览 <span class="dim" id="summary" style="font-weight:400"></span></h2>
+  <div class="grid" id="grid"><span class="dim">加载中…</span></div>
 
-  <section>
+  <details>
+    <summary>主机清单 / 阵 / 资源采集 / 命令分发</summary>
     <h2>主机清单</h2>
     <div id="hosts-table"><span class="dim">加载中…</span></div>
-  </section>
-
-  <section>
     <h2>阵</h2>
     <div id="formations"><span class="dim">加载中…</span></div>
-  </section>
-
-  <section>
-    <h2>资源详情</h2>
+    <h2>资源详情(完整快照)</h2>
     <div class="row">
       <label>目标 <select id="snap-target"></select></label>
       <button id="btn-snap">采集快照</button>
     </div>
     <div id="snap-out"><span class="dim">选择目标后点“采集快照”</span></div>
-  </section>
-
-  <section>
     <h2>命令分发</h2>
     <div class="row">
       <label>目标 <select id="run-target"></select></label>
@@ -342,25 +381,17 @@ PAGE = """<!doctype html>
       <button id="btn-run">执行</button>
     </div>
     <div id="run-out"></div>
-  </section>
+  </details>
 </main>
 
 <script>
 const $ = (id) => document.getElementById(id);
-let formations = [];
-
-function setStatus(text, cls) {
-  const el = $("status");
-  el.textContent = text;
-  el.className = cls || "";
-}
-
-async function getJSON(url) {
-  const res = await fetch(url);
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || res.statusText);
-  return data;
-}
+const REFRESH_MS = 5000;
+let timer = null;
+let paused = false;
+// 每台主机保留最近 40 个负载采样,用于 sparkline
+const history = {};   // ip -> {load: number[], mem: number[]}
+const MAX_HIST = 40;
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -368,17 +399,145 @@ function esc(s) {
   }[c]));
 }
 
-function fillTargets(select, withAll) {
-  select.innerHTML = "";
-  const opts = [];
-  if (withAll) opts.push(["all", "all（所有已配置主机）"]);
-  for (const h of window.__hosts || []) opts.push([h.ip, h.name || h.ip]);
-  for (const f of formations) opts.push([f.name, `阵：${f.name}`]);
-  for (const [value, label] of opts) {
-    const o = document.createElement("option");
-    o.value = value; o.textContent = label;
-    select.appendChild(o);
+function setConn(state) {
+  const el = $("conn");
+  el.className = "pill " + (state === "on" ? "on" : state === "off" ? "off" : "");
+  el.textContent = state === "on" ? "实时刷新中" : state === "off" ? "连接断开" : "连接中…";
+}
+
+function tickClock() {
+  $("clock").textContent = new Date().toLocaleTimeString();
+}
+setInterval(tickClock, 1000);
+tickClock();
+
+function levelClass(percent) {
+  if (percent == null) return "ok";
+  if (percent >= 90) return "bad";
+  if (percent >= 70) return "warn";
+  return "ok";
+}
+
+function bar(percent) {
+  const p = Math.max(0, Math.min(100, percent ?? 0));
+  return `<div class="bar"><div class="fill ${levelClass(percent)}" style="width:${p}%"></div></div>`;
+}
+
+function drawSpark(canvas, values, color) {
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width = canvas.offsetWidth * 2;
+  const h = canvas.height = canvas.offsetHeight * 2;
+  ctx.clearRect(0, 0, w, h);
+  if (values.length < 2) return;
+  const max = Math.max(...values, 0.001);
+  ctx.beginPath();
+  values.forEach((v, i) => {
+    const x = (i / (MAX_HIST - 1)) * w;
+    const y = h - (v / max) * (h - 4) - 2;
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function renderCard(node) {
+  const ip = node.ip;
+  const h = (history[ip] = history[ip] || { load: [], mem: [] });
+  if (node.online) {
+    if (node.load1 != null) h.load.push(node.load1);
+    if (node.mem_percent != null) h.mem.push(node.mem_percent);
+    if (h.load.length > MAX_HIST) h.load.shift();
+    if (h.mem.length > MAX_HIST) h.mem.shift();
   }
+  const cores = node.cores;
+  const loadPct = cores && node.load1 != null
+    ? Math.min(100, (node.load1 / cores) * 100) : null;
+  const memGb = node.mem_total_kb != null
+    ? (node.mem_total_kb / 1048576).toFixed(1) : "?";
+  const diskGb = node.disk_total_kb != null
+    ? (node.disk_total_kb / 1048576).toFixed(0) : "?";
+
+  let body;
+  if (!node.online) {
+    body = `<div class="errline">离线:${esc(node.error || "无法连接")}</div>`;
+  } else {
+    body = `
+      <div class="metric">
+        <div class="label"><span>负载(1 分钟)</span>
+          <span class="val">${node.load1 != null ? node.load1.toFixed(2) : "?"}${cores ? " / " + cores + " 核" : ""}</span></div>
+        ${bar(loadPct)}
+        <div class="loadline">5 分钟 ${node.load5 != null ? node.load5.toFixed(2) : "?"} · 15 分钟 ${node.load15 != null ? node.load15.toFixed(2) : "?"}</div>
+        <canvas class="spark" id="spark-${esc(ip)}"></canvas>
+      </div>
+      <div class="metric">
+        <div class="label"><span>内存</span>
+          <span class="val">${node.mem_percent != null ? node.mem_percent.toFixed(1) + "%" : "?"} / ${memGb} GB</span></div>
+        ${bar(node.mem_percent)}
+      </div>
+      <div class="metric">
+        <div class="label"><span>磁盘(根分区)</span>
+          <span class="val">${node.disk_percent != null ? node.disk_percent.toFixed(0) + "%" : "?"} / ${diskGb} GB</span></div>
+        ${bar(node.disk_percent)}
+      </div>
+      <div class="loadline">进程数 ${node.procs != null ? node.procs : "?"} · 采集耗时 ${node.duration != null ? node.duration.toFixed(2) : "?"}s</div>
+      ${node.cpu_model ? `<div class="cpuinfo" title="${esc(node.cpu_model)}">CPU:${esc(node.cpu_model.trim())}</div>` : ""}`;
+  }
+  return `
+    <div class="card ${node.online ? "" : "offline"}" data-ip="${esc(ip)}">
+      <div class="head">
+        <span class="name">${esc(node.host)}</span>
+        <span class="ip">${esc(node.ip)}</span>
+        <span class="dot ${node.online ? "on" : "off"}"></span>
+      </div>
+      ${body}
+    </div>`;
+}
+
+async function refreshLive() {
+  if (paused) return;
+  try {
+    const res = await fetch("/api/live");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    const nodes = data.nodes || [];
+    const grid = $("grid");
+    grid.innerHTML = nodes.map(renderCard).join("");
+    // 画 sparkline
+    nodes.forEach((node) => {
+      const cv = $("spark-" + node.ip);
+      const h = history[node.ip];
+      if (cv && h && h.load.length > 1) drawSpark(cv, h.load, "#58a6ff");
+    });
+    const online = nodes.filter((n) => n.online).length;
+    $("summary").textContent = `在线 ${online} / ${nodes.length} 台,每 ${REFRESH_MS / 1000} 秒刷新`;
+    setConn("on");
+  } catch (e) {
+    setConn("off");
+    $("summary").textContent = "拉取失败:" + e.message;
+  }
+}
+
+function startLive() {
+  stopLive();
+  refreshLive();
+  timer = setInterval(refreshLive, REFRESH_MS);
+}
+function stopLive() {
+  if (timer) { clearInterval(timer); timer = null; }
+}
+document.addEventListener("visibilitychange", () => {
+  // 页面不可见时暂停轮询,回来再恢复,省电省连接
+  if (document.hidden) { paused = true; stopLive(); }
+  else { paused = false; startLive(); }
+});
+
+// ---------- 下方折叠区:清单/阵/快照/命令 ----------
+async function getJSON(url) {
+  const res = await fetch(url);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
 }
 
 async function loadHosts() {
@@ -386,7 +545,7 @@ async function loadHosts() {
   window.__hosts = data.hosts;
   const el = $("hosts-table");
   if (!data.hosts.length) {
-    el.innerHTML = '<span class="dim">暂无已配置主机,用 bzt hosts add 添加</span>';
+    el.innerHTML = '<span class="dim">暂无已配置主机</span>';
     return;
   }
   let html = "<table><tr><th>名字</th><th>地址</th><th>用户</th><th>端口</th><th>标签</th></tr>";
@@ -400,54 +559,42 @@ async function loadHosts() {
 
 async function loadFormations() {
   const data = await getJSON("/api/formations");
-  formations = data.formations;
   const el = $("formations");
-  if (!formations.length) {
-    el.innerHTML = '<span class="dim">暂无阵,用 bzt formation add 创建</span>';
+  const fs = data.formations || [];
+  if (!fs.length) {
+    el.innerHTML = '<span class="dim">暂无阵</span>';
     return;
   }
   let html = "<table><tr><th>阵名</th><th>成员</th><th>说明</th></tr>";
-  for (const f of formations) {
+  for (const f of fs) {
     html += `<tr><td>${esc(f.name)}</td><td>${esc(f.members.join(", "))}</td>` +
       `<td>${esc(f.desc || "-")}</td></tr>`;
   }
   el.innerHTML = html + "</table>";
 }
 
-async function refreshAggregate() {
-  const target = $("agg-target").value || "all";
-  $("btn-agg").disabled = true;
-  setStatus("汇总采集中…");
-  try {
-    const data = await getJSON("/api/aggregate?target=" + encodeURIComponent(target));
-    const s = data.summary;
-    $("agg-cards").innerHTML = `
-      <div class="card"><div class="k">在线节点</div><div class="v">${s.units}</div></div>
-      <div class="card"><div class="k">总 CPU 核数</div><div class="v">${s.total_cores}</div></div>
-      <div class="card"><div class="k">总内存</div><div class="v">${s.total_memory_gb} GB</div></div>
-      <div class="card"><div class="k">平均 1 分钟负载</div><div class="v">${s.avg_load_1m ?? "-"}</div></div>
-      <div class="card"><div class="k">总磁盘</div><div class="v">${s.total_disk_gb} GB</div></div>`;
-    $("agg-time").textContent = "更新于 " + new Date().toLocaleTimeString();
-    setStatus("就绪", "ok");
-  } catch (e) {
-    setStatus("汇总失败: " + e.message, "bad");
-  } finally {
-    $("btn-agg").disabled = false;
+function fillTargets(select) {
+  select.innerHTML = "";
+  const opts = [["all", "all（所有已配置主机）"]];
+  for (const h of window.__hosts || []) opts.push([h.ip, h.name || h.ip]);
+  for (const [value, label] of opts) {
+    const o = document.createElement("option");
+    o.value = value; o.textContent = label;
+    select.appendChild(o);
   }
 }
 
 async function refreshSnapshot() {
   const target = $("snap-target").value || "all";
   $("btn-snap").disabled = true;
-  $("snap-out").innerHTML = '<span class="dim">采集进行中（每台需要几秒）…</span>';
+  $("snap-out").innerHTML = '<span class="dim">采集进行中…</span>';
   try {
     const data = await getJSON("/api/snapshot?target=" + encodeURIComponent(target));
     let html = "";
     for (const n of data.nodes) {
       if (!n.reachable) { html += `<p><span class="bad">${esc(n.host)} 不可达</span></p>`; continue; }
       if (!n.ok) { html += `<p><span class="warn">${esc(n.host)} 已连接但采集失败</span></p>`; continue; }
-      const mem = n.memory;
-      const load = n.load_average;
+      const mem = n.memory, load = n.load_average;
       html += `<pre><b>${esc(n.host)}</b>（${esc(n.ip)}）
 主机名: ${esc(n.hostname)}
 系统:   ${esc(n.os)}
@@ -457,10 +604,8 @@ async function refreshSnapshot() {
 ${(n.disks || []).map((d) => "  " + d.mounted_on + "  " + d.used + "/" + d.size + " (" + d.use_percent + ")").join("\\n") || "  无"}</pre>`;
     }
     $("snap-out").innerHTML = html;
-    setStatus("就绪", "ok");
   } catch (e) {
     $("snap-out").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
-    setStatus("采集失败", "bad");
   } finally {
     $("btn-snap").disabled = false;
   }
@@ -489,10 +634,8 @@ async function runCommand() {
       if (r.stderr && !r.ok) html += "<pre>" + esc(r.stderr) + "</pre>";
     }
     $("run-out").innerHTML = html;
-    setStatus("就绪", "ok");
   } catch (e) {
     $("run-out").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
-    setStatus("执行失败", "bad");
   } finally {
     $("btn-run").disabled = false;
   }
@@ -502,16 +645,14 @@ async function init() {
   try {
     await loadHosts();
     await loadFormations();
-    fillTargets($("agg-target"), true);
-    fillTargets($("snap-target"), true);
-    fillTargets($("run-target"), true);
-    $("btn-agg").onclick = refreshAggregate;
+    fillTargets($("snap-target"));
+    fillTargets($("run-target"));
     $("btn-snap").onclick = refreshSnapshot;
     $("btn-run").onclick = runCommand;
-    setStatus("就绪", "ok");
   } catch (e) {
-    setStatus("初始化失败: " + e.message, "bad");
+    $("grid").innerHTML = `<span class="bad">初始化失败:${esc(e.message)}</span>`;
   }
+  startLive();
 }
 init();
 </script>
