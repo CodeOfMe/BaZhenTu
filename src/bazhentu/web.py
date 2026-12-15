@@ -332,8 +332,9 @@ PAGE = """<!doctype html>
     border-radius: 10px; padding: 12px 14px; position: relative;
   }
   .card.offline { opacity: .55; }
-  .card .head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+  .card .head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
   .card .name { font-weight: 600; font-size: 14px; }
+  .card .hostname { color: var(--accent); font-size: 12px; font-family: ui-monospace, monospace; }
   .card .ip { color: var(--dim); font-size: 12px; }
   .dot { width: 9px; height: 9px; border-radius: 50%; margin-left: auto; }
   .dot.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
@@ -403,7 +404,11 @@ PAGE = """<!doctype html>
   <h2>集群总量 <span class="dim" id="totals-time" style="font-weight:400"></span></h2>
   <div class="totals" id="totals"><span class="dim">采集中…</span></div>
 
-  <h2>实时总览 <span class="dim" id="summary" style="font-weight:400"></span></h2>
+  <h2>实时总览 <span class="dim" id="summary" style="font-weight:400"></span>
+    <label class="dim" style="font-weight:400;font-size:13px;margin-left:12px">
+      <input type="checkbox" id="chk-offline"> 显示离线节点
+    </label>
+  </h2>
   <div class="grid" id="grid"><span class="dim">加载中…</span></div>
 
   <details>
@@ -433,6 +438,8 @@ const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 5000;
 let timer = null;
 let paused = false;
+// 离线节点默认隐藏;勾选后显示(会话内记忆)
+let showOffline = false;
 // 每台主机保留最近 40 个负载采样,用于 sparkline
 const history = {};   // ip -> {load:[], mem:[], rx:[], tx:[], gpu:[]}
 const MAX_HIST = 40;
@@ -619,6 +626,7 @@ function renderCard(node) {
     <div class="card ${node.online ? "" : "offline"}" data-ip="${esc(ip)}">
       <div class="head">
         <span class="name">${esc(node.host)}</span>
+        ${node.hostname ? `<span class="hostname" title="主机名">${esc(node.hostname)}</span>` : ""}
         <span class="ip">${esc(node.ip)}</span>
         <span class="dot ${node.online ? "on" : "off"}"></span>
       </div>
@@ -691,10 +699,14 @@ async function refreshLive() {
     const res = await fetch("/api/live");
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
-    const nodes = data.nodes || [];
+    const all = data.nodes || [];
+    // 默认隐藏离线节点;集群总量仍基于全部在线数据计算
+    const nodes = showOffline ? all : all.filter((n) => n.online);
     const grid = $("grid");
-    grid.innerHTML = nodes.map(renderCard).join("");
-    renderTotals(nodes);
+    grid.innerHTML = nodes.length
+      ? nodes.map(renderCard).join("")
+      : '<span class="dim">当前没有在线节点(勾选“显示离线节点”可查看离线主机)</span>';
+    renderTotals(all);
     // 画 sparkline:负载、网络(rx/tx 双线)、GPU 利用率
     nodes.forEach((node) => {
       const h = history[node.ip];
@@ -715,8 +727,11 @@ async function refreshLive() {
           drawSpark(gCv, [{ values: h.gpu, color: "#bc8cff" }]);
       });
     });
-    const online = nodes.filter((n) => n.online).length;
-    $("summary").textContent = `在线 ${online} / ${nodes.length} 台,每 ${REFRESH_MS / 1000} 秒刷新`;
+    const online = all.filter((n) => n.online).length;
+    const hidden = showOffline ? 0 : all.length - online;
+    $("summary").textContent =
+      `在线 ${online} / ${all.length} 台,每 ${REFRESH_MS / 1000} 秒刷新` +
+      (hidden ? `(已隐藏 ${hidden} 台离线)` : "");
     setConn("on");
   } catch (e) {
     setConn("off");
@@ -736,6 +751,11 @@ document.addEventListener("visibilitychange", () => {
   // 页面不可见时暂停轮询,回来再恢复,省电省连接
   if (document.hidden) { paused = true; stopLive(); }
   else { paused = false; startLive(); }
+});
+// “显示离线节点”开关:默认不勾选(隐藏离线),勾选后立即重绘
+$("chk-offline").addEventListener("change", (e) => {
+  showOffline = e.target.checked;
+  refreshLive();
 });
 
 // ---------- 下方折叠区:清单/阵/快照/命令 ----------
