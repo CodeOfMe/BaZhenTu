@@ -241,17 +241,46 @@ def serve(host: str = "127.0.0.1", port: int = 8800) -> ThreadingHTTPServer:
     return ThreadingHTTPServer((host, port), BztHandler)
 
 
-def run_forever(host: str = "127.0.0.1", port: int = 8800) -> None:
-    """启动服务并阻塞,Ctrl-C 退出。"""
+def run_forever(
+    host: str = "127.0.0.1",
+    port: int = 8800,
+    *,
+    open_browser: bool = False,
+) -> None:
+    """启动服务并阻塞,Ctrl-C 退出。
+
+    Args:
+        open_browser: 服务就绪后在本机默认浏览器打开页面。
+    """
     httpd = serve(host, port)
     actual = httpd.server_address[1]
     print(f"八阵图 Web 已启动: http://{host}:{actual}/  (Ctrl-C 退出)")
+    if open_browser:
+        open_browser_tab(host, actual)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\n已停止")
     finally:
         httpd.server_close()
+
+
+def open_browser_tab(host: str, port: int) -> None:
+    """在本机默认浏览器打开页面(标准库 webbrowser,零依赖)。
+
+    host 为 0.0.0.0 时浏览器要用 127.0.0.1 访问;打不开也不报错,
+    只提示手动访问地址。
+    """
+    import webbrowser
+
+    # 监听 0.0.0.0 时,浏览器用回环地址访问
+    browse_host = "127.0.0.1" if host in ("0.0.0.0", "") else host
+    url = f"http://{browse_host}:{port}/"
+    try:
+        if not webbrowser.open(url):
+            print(f"浏览器未自动打开,请手动访问: {url}")
+    except Exception:
+        print(f"浏览器未自动打开,请手动访问: {url}")
 
 
 # ---------------------------------------------------------------- 单页前端

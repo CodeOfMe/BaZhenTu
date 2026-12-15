@@ -417,7 +417,7 @@ def _cmd_discover(args: argparse.Namespace) -> int:
 def _cmd_serve(args: argparse.Namespace) -> int:
     from . import web
 
-    web.run_forever(args.host, args.port)
+    web.run_forever(args.host, args.port, open_browser=not args.no_browser)
     return 0
 
 
@@ -628,6 +628,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_serve.add_argument(
         "--port", type=int, default=8800, help="监听端口(默认 8800)"
+    )
+    p_serve.add_argument(
+        "--no-browser", action="store_true",
+        help="不自动打开浏览器(默认启动后在本机自动打开页面)",
     )
     p_serve.set_defaults(func=_cmd_serve)
 
