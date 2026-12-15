@@ -79,8 +79,36 @@ def _ssh_base_args(host: Host, *, password_mode: bool) -> list[str]:
     return args + [dest]
 
 
-def _run_via_ssh(host: Host, command: str, timeout: float) -> CommandResult:
-    """通过系统 ssh 执行命令。"""
+def _run_via_ssh(
+    host: Host, command: str, timeout: float, *, _retries: int = 1
+) -> CommandResult:
+    """通过系统 ssh 执行命令。
+
+    认证/连接类失败(常见于密码登录与 sshd 的瞬时抖动)自动重试
+    ``_retries`` 次;远端命令本身返回非零不重试。
+    """
+    result = _run_via_ssh_once(host, command, timeout)
+    if _retries > 0 and result.exit_code == 255 and _is_retryable(result.error):
+        time.sleep(0.3)
+        return _run_via_ssh(host, command, timeout, _retries=_retries - 1)
+    return result
+
+
+def _is_retryable(error: str | None) -> bool:
+    """判断错误是否属于可重试的连接/认证抖动。"""
+    if not error:
+        return False
+    retryable = (
+        "认证失败",
+        "连接被关闭",
+        "连接超时",
+        "Connection",
+        "timed out",
+    )
+    return any(k in error for k in retryable)
+
+
+def _run_via_ssh_once(host: Host, command: str, timeout: float) -> CommandResult:
     start = time.monotonic()
     use_pass = bool(host.password)
     argv: list[str] = []
@@ -146,14 +174,16 @@ def _explain(stderr: str, code: int | None) -> str | None:
     if "Connection refused" in s:
         return "连接被拒绝(SSH 端口未开放?)"
     if "Connection closed" in s or "Connection reset" in s:
-        return "连接被关闭(可能需要键盘交互认证)"
+        return "连接被关闭(主机可能宕机或 sshd 未就绪)"
+    if "kex_exchange_identification" in s:
+        return "握手失败(主机可能宕机或 sshd 未就绪)"
     if "timed out" in s.lower() or "timeout" in s.lower():
         return "连接超时"
     if "Name or service not known" in s or "Could not resolve" in s:
         return "无法解析主机名"
     if code not in (0, 255):
         return None
-    return s.strip().splitlines()[-1] if s.strip() else "命令执行失败"
+    return s.strip().splitlines()[-1] if s.strip() else "连接失败(主机不可达或 sshd 未响应)"
 
 
 def _run_via_paramiko(host: Host, command: str, timeout: float) -> CommandResult:

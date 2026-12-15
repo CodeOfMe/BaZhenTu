@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import __version__
 from . import config as cfg
-from . import resources, tasks
+from . import fleet, resources, tasks
 from .ssh import check_reachable
 from .targets import Host, expand_target
 
@@ -51,86 +51,20 @@ def _die(message: str, code: int = 2) -> None:
 def _resolve_hosts(
     targets: list[str],
     *,
-    allow_scan: bool,
     user: str | None,
     password: str | None,
     port: int,
     probe: bool,
 ) -> list[Host]:
-    """把命令行目标解析为 Host 列表。
-
-    目标可以是:已配置主机 IP、``阵名``(自动展开成员)、``all``、
-    单个 IP、CIDR、压缩写法或 ``名字=地址``。网段类目标默认做 TCP
-    探测过滤(可用 ``--no-probe`` 关闭),探测通过的地址才会进入结果。
-    """
-    defaults = cfg.load_defaults()
-    user = user or defaults.get("user")
-    password = password if password is not None else defaults.get("password")
-    port = port or int(defaults.get("port", 22))
-
-    configured = {h.ip: h for h in cfg.load_hosts()}
-    formations = {f.name: f for f in cfg.load_formations()}
-    hosts: list[Host] = []
-    seen: set[str] = set()
-
-    for raw in targets:
-        item = raw.strip()
-        # 阵名优先:命中配置里的阵就展开其成员
-        if item in formations:
-            formation = formations[item]
-            _say(f"布阵「{formation.name}」: {len(formation.members)} 个成员写法", color="dim")
-            for member in formation.members:
-                _add_member(member, None, configured, seen, hosts, user, password, port)
-            continue
-        name = None
-        if "=" in item and not item.startswith("="):
-            name, item = (x.strip() for x in item.split("=", 1))
-        if item == "all":
-            for h in configured.values():
-                if h.ip not in seen:
-                    seen.add(h.ip)
-                    hosts.append(h)
-            continue
-        _add_member(item, name, configured, seen, hosts, user, password, port)
-
-    if probe and allow_scan:
-        alive = [h for h in hosts if check_reachable(h, timeout=3)]
-        skipped = len(hosts) - len(alive)
-        if skipped:
-            _say(
-                f"(探测过滤: {skipped} 台不可达已跳过,{len(alive)} 台继续)",
-                color="dim",
-            )
-        hosts = alive
-    return hosts
-
-
-def _add_member(
-    item: str,
-    name: str | None,
-    configured: dict,
-    seen: set,
-    hosts: list,
-    user: str | None,
-    password: str | None,
-    port: int,
-) -> None:
-    """展开一个成员写法并加入结果(去重)。"""
-    try:
-        addrs = expand_target(item)
-    except ValueError as exc:
-        _die(str(exc))
-    for addr in addrs:
-        if addr in seen:
-            continue
-        seen.add(addr)
-        known = configured.get(addr)
-        if known is not None:
-            hosts.append(known)
-        else:
-            hosts.append(
-                Host(ip=addr, name=name, user=user, password=password, port=port)
-            )
+    """把命令行目标解析为 Host 列表(薄封装,逻辑在 :mod:`bazhentu.fleet`)。"""
+    return fleet.resolve_targets(
+        targets,
+        user=user,
+        password=password,
+        port=port,
+        probe=probe,
+        on_note=lambda msg: _say(f"({msg})", color="dim"),
+    )
 
 
 # ---------------------------------------------------------------- 子命令实现
@@ -187,7 +121,6 @@ def _cmd_formations(args: argparse.Namespace) -> int:
             _die(f"未找到阵「{args.name}」", 1)
         hosts = _resolve_hosts(
             [formation.name],
-            allow_scan=False,
             user=args.user,
             password=args.password,
             port=args.port,
@@ -206,7 +139,6 @@ def _cmd_formations(args: argparse.Namespace) -> int:
 def _cmd_snapshot(args: argparse.Namespace) -> int:
     hosts = _resolve_hosts(
         args.targets or ["all"],
-        allow_scan=True,
         user=args.user,
         password=args.password,
         port=args.port,
@@ -303,7 +235,6 @@ def _cmd_run(args: argparse.Namespace) -> int:
     command = " ".join(command_parts)
     hosts = _resolve_hosts(
         targets or ["all"],
-        allow_scan=False,
         user=args.user,
         password=args.password,
         port=args.port,
@@ -328,7 +259,6 @@ def _cmd_script(args: argparse.Namespace) -> int:
     script = path.read_text(encoding="utf-8")
     hosts = _resolve_hosts(
         args.targets or ["all"],
-        allow_scan=False,
         user=args.user,
         password=args.password,
         port=args.port,
@@ -349,7 +279,6 @@ def _cmd_script(args: argparse.Namespace) -> int:
 def _cmd_file_transfer(args: argparse.Namespace, direction: str) -> int:
     hosts = _resolve_hosts(
         args.targets,
-        allow_scan=False,
         user=args.user,
         password=args.password,
         port=args.port,
@@ -387,7 +316,6 @@ def _cmd_aggregate(args: argparse.Namespace) -> int:
 
     hosts = _resolve_hosts(
         args.targets or ["all"],
-        allow_scan=True,
         user=args.user,
         password=args.password,
         port=args.port,
@@ -447,6 +375,13 @@ def _cmd_aggregate(args: argparse.Namespace) -> int:
     _say(f"  总内存        : {summary['total_memory_gb']} GB")
     _say(f"  平均 1 分钟负载: {summary['avg_load_1m']}")
     _say(f"  总磁盘        : {summary['total_disk_gb']} GB (已用 {summary['disk_used_gb']} GB)")
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    from . import web
+
+    web.run_forever(args.host, args.port)
     return 0
 
 
@@ -640,6 +575,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-probe", action="store_true", help="网段目标不做存活探测"
     )
     p_agg.set_defaults(func=_cmd_aggregate)
+
+    # serve
+    p_serve = sub.add_parser("serve", help="启动 Web 页面(查看资源与分发任务)")
+    p_serve.add_argument(
+        "--host", default="127.0.0.1", help="监听地址(默认仅本机)"
+    )
+    p_serve.add_argument(
+        "--port", type=int, default=8800, help="监听端口(默认 8800)"
+    )
+    p_serve.set_defaults(func=_cmd_serve)
 
     # scan
     p_scan = sub.add_parser("scan", help="扫描网段内开放 SSH 的主机")
