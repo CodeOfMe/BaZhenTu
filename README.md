@@ -1,0 +1,144 @@
+# 八阵图 (BaZhenTu)
+
+> 八阵图者,批量御主机之术也。
+
+一个零依赖的 Python 命令行工具:把多台 Linux 主机的资源汇聚成一张总表,把命令、脚本、文件批量分发到多台机器并发执行。名字取自诸葛亮的八阵图:阵是主机的组合,分发任务就是布阵。
+
+不需要在远端安装任何 agent,只要每台机器能用 SSH 登录即可。
+
+## 特性
+
+- **资源采集**:一条命令采集多台主机的 CPU、内存、磁盘、负载、系统版本,汇总为集群总表(总核数、总内存、总磁盘),把多台机器当作一个更大的算力单元来看待
+- **命令分发**:同一条命令在多台主机并发执行,逐台返回退出码与输出,单机失败不影响其他机器
+- **脚本分发**:把本地脚本经 stdin 送到每台机器执行,不在远端落盘
+- **文件传输**:基于 scp 的文件批量推送与回收
+- **阵(formation)**:把一组主机定义为命名组合,之后按阵名整体调度,成员可以写单个 IP、网段或压缩写法
+- **目标写法灵活**:单个 IP、CIDR 网段(自动探测存活)、压缩写法 `192.168.81.1,43,45-47`、通配符 `192.168.81.*`、`all`(已配置主机)混用
+- **两种后端**:默认走系统 `ssh`/`scp`(密码登录需 `sshpass`);安装 paramiko 后可切换为纯 Python 实现
+
+## 安装
+
+```bash
+pip install -e .          # 基础安装(零第三方依赖)
+pip install -e ".[ssh]"   # 附带 paramiko 后端
+```
+
+密码登录需要系统里有 `sshpass`(macOS: `brew install hudochenkov/sshpass/sshpass`;Debian/Ubuntu: `apt install sshpass`)。
+
+## 快速上手
+
+以 192.168.81 网段、账户 `hadoop` 为例:
+
+```bash
+# 1. 登记主机(账户密码写入配置,后续命令不用再带)
+bzt hosts add 192.168.81.42 --name node42 --user hadoop --password hadoop
+bzt hosts add 192.168.81.43 --name node43 --user hadoop --password hadoop
+
+# 2. 布阵:把两台机器合成一个单元
+bzt formation add 前军 192.168.81.42 192.168.81.43 --desc "数据并行组"
+
+# 3. 看资源:逐台详情,或聚合成集群总表
+bzt snapshot 前军
+bzt aggregate 前军
+
+# 4. 分发命令
+bzt run 前军 -- uptime
+
+# 5. 分发脚本(本地脚本经 stdin 执行,不落盘)
+bzt script 前军 -f task.sh
+
+# 6. 文件分发与回收
+bzt push 前军 ./data.txt /tmp/data.txt
+bzt pull 前军 /tmp/result.txt ./collected/
+```
+
+不给目标时默认 `all`(所有已配置主机)。也可以直接写 IP 或网段,不必先登记:
+
+```bash
+bzt snapshot 192.168.81.0/24          # 网段,自动探测存活主机
+bzt snapshot 192.168.81.42,43         # 压缩写法
+bzt -u hadoop -p hadoop run 192.168.81.42 -- uptime   # 临时指定账户密码
+bzt scan 192.168.81.0/24              # 扫描网段内开放 SSH 的主机
+```
+
+## 命令一览
+
+| 命令 | 作用 |
+|------|------|
+| `bzt hosts add/remove/list` | 管理主机清单 |
+| `bzt formation add/remove/list/show` | 管理"阵"(主机的命名组合) |
+| `bzt snapshot [目标...]` | 采集资源信息(可 `--json`) |
+| `bzt aggregate [目标...]` | 把多台主机汇总为集群总表 |
+| `bzt run [目标...] -- 命令` | 批量并发执行命令 |
+| `bzt script [目标...] -f 脚本` | 批量下发脚本执行 |
+| `bzt push/pull 目标 本地 远端` | 文件分发/回收 |
+| `bzt scan 网段` | 扫描开放 SSH 的主机 |
+
+全局选项:`-u/--user`、`-p/--password`、`--port`、`-j/--jobs`(并发度)、`--timeout`、`--backend`、`--json`。放在子命令之前,如 `bzt --json snapshot all`。
+
+## 目标写法
+
+| 写法 | 含义 |
+|------|------|
+| `192.168.81.42` | 单台主机 |
+| `192.168.81.0/24` | CIDR 网段(snapshot/aggregate 自动探测存活) |
+| `192.168.81.42-45` | 尾号区间 |
+| `192.168.81.1,43,45-47` | 逗号压缩写法 |
+| `192.168.81.*` | 通配符(展开为 256 个候选) |
+| `node42=192.168.81.42` | 给主机起展示名 |
+| `前军` | 已定义的阵,自动展开成员 |
+| `all` | 所有已配置主机 |
+
+## 配置
+
+配置在 `~/.config/bazhentu/hosts.json`(可用环境变量 `BZT_CONFIG_DIR` 改位置),文件权限自动收紧为 600:
+
+```json
+{
+  "defaults": {"user": "hadoop", "password": "***"},
+  "hosts": [
+    {"name": "node42", "ip": "192.168.81.42"},
+    {"name": "node43", "ip": "192.168.81.43", "tags": ["gpu"]}
+  ],
+  "formations": [
+    {"name": "前军", "members": ["192.168.81.42", "192.168.81.43"], "desc": "数据并行组"}
+  ]
+}
+```
+
+`defaults` 里的 user/password 应用到所有未单独指定的主机。
+
+## 作为库使用
+
+```python
+from bazhentu.targets import Host
+from bazhentu.tasks import dispatch_command
+from bazhentu import resources
+
+hosts = [Host(ip="192.168.81.42", user="had…word"), ...]
+
+report = dispatch_command(hosts, "uptime", timeout=60)
+for r in report.results:
+    print(r.host, r.ok, r.stdout)
+
+snap = resources.collect_snapshot(hosts[0])
+print(resources.summarize(snap))
+```
+
+## 开发
+
+```bash
+pip install -e ".[dev]"
+pytest            # 68 个单元测试,不需要真实主机
+```
+
+## 已知限制
+
+- 资源采集依赖远端有 `lscpu`/`free`/`df` 等常见工具,缺失时对应项留空
+- 远端中文 locale 已用 `LC_ALL=C` 规避,但个别定制发行版仍可能影响解析
+- 大网段(>4096 地址)需显式缩小范围,防止误操作
+- Windows 目标机不支持(命令按 POSIX sh 解释)
+
+## 许可
+
+GPLv3,见 [LICENSE](LICENSE)。

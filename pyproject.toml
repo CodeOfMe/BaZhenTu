@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bazhentu"
+version = "0.1.0"
+description = "八阵图:批量管理多台主机的资源,并向多台机器分发命令与任务"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "GPL-3.0-or-later"
+authors = [{ name = "CodeOfMe" }]
+keywords = ["ssh", "batch", "cluster", "ops", "parallel"]
+dependencies = []
+
+[project.optional-dependencies]
+ssh = ["paramiko>=2.11"]
+dev = ["pytest>=7", "paramiko>=2.11"]
+
+[project.scripts]
+bazhentu = "bazhentu.cli:main"
+bzt = "bazhentu.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
